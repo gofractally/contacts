@@ -328,7 +328,7 @@ describe("nobody yet", () => {
         expect(find("signed-out")!.textContent).toContain("Sign in to see your contacts.");
         expect([plugin.calls, plugin.open()]).toEqual([[], []]);
         await press(find("sign-in"));
-        expect(signIn).toHaveBeenCalledTimes(1);
+        expect(signIn.mock.calls).toHaveLength(1);
     });
 });
 
