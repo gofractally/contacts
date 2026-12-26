@@ -80,6 +80,17 @@ const choose = async (file: File) => {
     await settle();
 };
 
+// File.text() completes asynchronously in WebKit. Wait for the result
+// rendered by the form instead of assuming a fixed number of event turns.
+const bringIn = async () => {
+    await press(button("Bring in"));
+    const deadline = performance.now() + 3000;
+    while (!find("brought-in") && !find("said")) {
+        if (performance.now() >= deadline) throw Error("Timed out waiting for the contact import result");
+        await act(async () => { await new Promise((done) => setTimeout(done, 5)); });
+    }
+};
+
 const alice = () =>
     new FakePlugin("alice")
         .has("carol", "Aunt Carol", "lives in Lyon", { display_name: "Carol Jones", avatar: "/avatar/carol", bio: "Gardener." })
@@ -470,7 +481,7 @@ describe("saving the list and bringing it in", () => {
         await choose(new File(["the text"], "contacts.json"));
         expect(find("file-name")!.textContent).toBe("contacts.json");
         await press(find("use-file"));
-        await press(button("Bring in"));
+        await bringIn();
         expect(plugin.made("import_list")).toEqual([{ text: "the text", replace: true }]);
         expect(text()).toContain("Brought in");
         expect(text()).toContain("12 added, 3 you already had, 2 left out.");
@@ -487,7 +498,7 @@ describe("saving the list and bringing it in", () => {
         await show(plugin);
         await menu("Bring in a saved list");
         await choose(new File(["{"], "notes.txt"));
-        await press(button("Bring in"));
+        await bringIn();
         expect(plugin.made("import_list")).toEqual([{ text: "{", replace: false }]);
         expect(find("said")!.textContent).toBe("That text is cut off or was changed: it cannot be read as a list of contacts.");
         expect(find("brought-in")).toBeNull();
