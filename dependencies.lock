@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "interfaces": {
+    "accounts": {
+      "sha256": "fb6792a9f45e35316fc6e475f5d70a78b3ecbc6d8305abb24d1e0a62a51f0f97",
+      "methods": [
+        "exists"
+      ]
+    },
+    "profiles": {
+      "sha256": "6a100fc2343a653580c7ea504a8b2d9fac184cacae1e48d0dfba202fb1002729",
+      "methods": [
+        "getProfile"
+      ]
+    }
+  },
+  "libraries": {}
+}

@@ -1,0 +1,36 @@
+{
+  "name": "Contacts",
+  "version": "0.29.0",
+  "scope": "network",
+  "description": "Your contacts: accounts you gave a name of your own, kept on your device",
+  "depends": [
+    {
+      "name": "Accounts",
+      "version": "0.29.0"
+    },
+    {
+      "name": "AppStore",
+      "version": "0.29.0"
+    },
+    {
+      "name": "HttpServer",
+      "version": "0.29.0"
+    },
+    {
+      "name": "Ipfs",
+      "version": "0.29.0"
+    }
+  ],
+  "accounts": [
+    "contacts"
+  ],
+  "services": [
+    "contacts"
+  ],
+  "exports": [
+    {
+      "name": "contacts",
+      "service": "contacts"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "entry": "tests/web.ts",
+  "imports": {
+    "../shared/components/account-menu": "tests/host.ts",
+    "../shared/hooks/use-connect-account": "tests/host.ts",
+    "./lib/save": "tests/host.ts",
+    "@psibase/common-lib": "tests/host.ts",
+    "./lib/live": "tests/host.ts",
+    "./invited": "tests/host.ts"
+  },
+  "mount": {
+    "ui/src/approve.ts": "mount",
+    "ui/src/welcome.ts": "mount"
+  },
+  "preamble": {
+    "ui/src/invited.ts": "import {fetch} from \"../../tests/host\";",
+    "ui/src/app.tsx": "import {tab as window} from \"../../tests/host\";",
+    "ui/src/welcome.ts": "import {tab as window} from \"../../tests/host\";",
+    "ui/src/approve.ts": "import {tab as window} from \"../../tests/host\";",
+    "ui/src/test/fake-plugin.ts": "import {tab as window} from \"../../../tests/host\";",
+    "ui/src/app.test.tsx": "import {tab as window} from \"../../tests/host\";",
+    "ui/src/approve.test.ts": "import {tab as window} from \"../../tests/host\";",
+    "ui/src/welcome.test.ts": "import {tab as window} from \"../../tests/host\";"
+  }
+}

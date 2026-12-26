@@ -1,0 +1,6 @@
+scalar AccountNumber
+
+type Query {
+  "Whether `account` is an account of this network."
+  exists(account: AccountNumber!): Boolean!
+}
