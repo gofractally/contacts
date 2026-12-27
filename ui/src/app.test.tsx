@@ -80,6 +80,29 @@ const choose = async (file: File) => {
     await settle();
 };
 
+// File.text() can finish after React and the current event loop settle.
+// Wait for the import result or the form's error message in either test.
+const submitImport = async () => {
+    const submit = button("Bring in");
+    expect(submit).toBeTruthy();
+    await act(() => dispatchClick(submit!));
+    const finished = () => find("brought-in") || find("bring-in-form")?.querySelector('[role="alert"]');
+    if (finished()) return;
+    await new Promise<void>((resolve, reject) => {
+        const observer = new MutationObserver(() => {
+            if (!finished()) return;
+            observer.disconnect();
+            clearTimeout(timeout);
+            resolve();
+        });
+        const timeout = setTimeout(() => {
+            observer.disconnect();
+            reject(new Error("Contacts did not show an import result or error"));
+        }, 5000);
+        observer.observe(document.body, { childList: true, subtree: true });
+    });
+};
+
 const alice = () =>
     new FakePlugin("alice")
         .has("carol", "Aunt Carol", "lives in Lyon", { display_name: "Carol Jones", avatar: "/avatar/carol", bio: "Gardener." })
@@ -470,7 +493,7 @@ describe("saving the list and bringing it in", () => {
         await choose(new File(["the text"], "contacts.json"));
         expect(find("file-name")!.textContent).toBe("contacts.json");
         await press(find("use-file"));
-        await press(button("Bring in"));
+        await submitImport();
         expect(plugin.made("import_list")).toEqual([{ text: "the text", replace: true }]);
         expect(text()).toContain("Brought in");
         expect(text()).toContain("12 added, 3 you already had, 2 left out.");
@@ -487,7 +510,7 @@ describe("saving the list and bringing it in", () => {
         await show(plugin);
         await menu("Bring in a saved list");
         await choose(new File(["{"], "notes.txt"));
-        await press(button("Bring in"));
+        await submitImport();
         expect(plugin.made("import_list")).toEqual([{ text: "{", replace: false }]);
         expect(find("said")!.textContent).toBe("That text is cut off or was changed: it cannot be read as a list of contacts.");
         expect(find("brought-in")).toBeNull();
