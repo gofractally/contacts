@@ -94,5 +94,5 @@ export const wordsFor = (asking: Pick<Asking, "what" | "text" | "app"> | null | 
     if (!suggestion) return { title: "Contacts", about: `The ${app} app suggested a contact, but not by an account's name. Nothing is added.`, more: "", answer: "add", naming: false, add: "", skip: "Not now" };
     const { account } = suggestion;
     if (known) return { title: `@${account} is one of your contacts`, about: `The ${app} app suggested them. Nothing changes; it is told they are a contact of yours.`, more: "", answer: "add", naming: false, add: "OK", skip: "Not now" };
-    return { title: `Add @${account} as a contact?`, about: `The ${app} app suggests them. Your contacts stay on this device; it is told only whether you added them.`, more: "", answer: "add", naming: true, add: "Add contact", skip: "Not now" };
+    return { title: `Add @${account} as a contact?`, about: `The ${app} app suggests them. It learns only whether you added them.`, more: "", answer: "add", naming: true, add: "Add contact", skip: "Not now" };
 };

@@ -1,6 +1,6 @@
 {
   "name": "Contacts",
-  "summary": "Accounts you gave a name of your own, kept on this device.",
+  "summary": "Save private nicknames and notes for accounts across your devices.",
   "category": "social",
   "links": {
     "source": "https://github.com/gofractally/contacts"

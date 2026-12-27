@@ -1,0 +1,36 @@
+{
+  "app": "contacts",
+  "plugin": "client/client-plugin.wasm",
+  "services": {"contacts": "server/contacts.wasm"},
+  "users": ["mac", "phone", "carol"],
+  "devices": {"mac": "alice", "phone": "alice", "carol": "carol"},
+  "home": true,
+  "steps": [
+    {"as": "phone", "online": false},
+    {"as": "phone", "status": {"online": false, "peers": 0}},
+    {"as": "mac", "call": "add", "args": {"account": "bob", "nickname": "Bob from work", "note": "Alice's private note"}, "expect": {"problem": ""}},
+    {"as": "carol", "call": "contact", "args": {"account": "bob"}, "expect": null},
+
+    {"as": "phone", "online": true},
+    {"as": "phone", "status": {"online": true, "peers": 1, "synced": true, "pluginLoaded": false}},
+    {"as": "phone", "call": "contact", "args": {"account": "bob"}, "expect": {"account": "bob", "nickname": "Bob from work", "note": "Alice's private note"}, "wait": true},
+
+    {"as": "phone", "call": "edit", "args": {"account": "bob", "nickname": "Bob from work", "note": "Changed on phone"}, "expect": {"problem": ""}},
+    {"as": "mac", "call": "contact", "args": {"account": "bob"}, "expect": {"note": "Changed on phone"}, "wait": true},
+    {"as": "carol", "status": {"online": true, "peers": 0, "received": 0}},
+    {"as": "carol", "introductions": 0},
+    {"as": "carol", "call": "contact", "args": {"account": "bob"}, "expect": null},
+
+    {"as": "phone", "online": false},
+    {"as": "mac", "status": {"peers": 0}},
+    {"as": "mac", "call": "remove", "args": {"account": "bob"}, "expect": {"problem": ""}},
+    {"as": "phone", "call": "contact", "args": {"account": "bob"}, "expect": {"note": "Changed on phone"}},
+    {"as": "phone", "online": true},
+    {"as": "phone", "status": {"peers": 1, "synced": true, "pluginLoaded": true}},
+    {"as": "phone", "call": "contact", "args": {"account": "bob"}, "expect": null, "wait": true},
+    {"as": "mac", "call": "contact", "args": {"account": "bob"}, "expect": null},
+    {"as": "carol", "status": {"online": true, "peers": 0, "received": 0}},
+    {"as": "carol", "introductions": 0},
+    {"as": "carol", "call": "contact", "args": {"account": "bob"}, "expect": null}
+  ]
+}

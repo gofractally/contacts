@@ -109,7 +109,7 @@ describe("the list", () => {
         expect(plugin.calls).toEqual([]);
         expect(find("not-live")).toBeNull();
         expect(rows()).toEqual(["carol", "bob", "dave"]);
-        expect(find("count")!.textContent).toBe("3 contacts · kept on this device only");
+        expect(find("count")!.textContent).toBe("3 contacts · private");
         expect(find("whoami")!.textContent).toBe("alice");
         // The user's nickname; the account and the name its profile gives; the profile's few words; the user's note.
         expect(row("carol")!.textContent).toBe("Aunt Carol@carol · Carol JonesGardener.Your note: lives in Lyon");
@@ -163,7 +163,7 @@ describe("the list", () => {
         plugin.list[0].display_name = "Carol J.";
         await pushed(plugin);
         expect(rows()).toEqual(["carol", "bob", "dave", "erin"]);
-        expect(find("count")!.textContent).toBe("4 contacts · kept on this device only");
+        expect(find("count")!.textContent).toBe("4 contacts · private");
         expect(row("carol")!.textContent).toContain("Carol J.");
         expect([plugin.opened, plugin.calls]).toEqual([["list 0 20 null"], []]);
     });
@@ -219,9 +219,9 @@ describe("the list", () => {
         await press(button("Add"));
         expect(plugin.made("add")).toHaveLength(1);
         expect(find("add-form")).toBeNull();
-        expect([rows(), find("count")!.textContent]).toEqual([["carol", "bob", "dave"], "3 contacts · kept on this device only"]);
+        expect([rows(), find("count")!.textContent]).toEqual([["carol", "bob", "dave"], "3 contacts · private"]);
         await pushed(plugin);
-        expect([rows(), find("count")!.textContent]).toEqual([["carol", "bob", "dave", "erin"], "4 contacts · kept on this device only"]);
+        expect([rows(), find("count")!.textContent]).toEqual([["carol", "bob", "dave", "erin"], "4 contacts · private"]);
         // Changed.
         await press(row("bob"));
         await type(field("contact-called"), "Bobby");
@@ -315,7 +315,7 @@ describe("nobody yet", () => {
         const plugin = new FakePlugin("alice");
         await show(plugin);
         expect(text()).toContain("You have no contacts yet.");
-        expect(text()).toContain("Your contacts are kept on this device only.");
+        expect(text()).toContain("Your contacts stay off the blockchain. Home can sync them between devices");
         expect(text()).toContain("Contacts you kept with the old Profiles page are not carried over. Add them again here.");
         expect(find("find")).toBeNull();
         await press(button("Bring in a saved list"));

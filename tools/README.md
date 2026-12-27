@@ -1,6 +1,6 @@
 # Contacts browser development
 
-Open the repository in PsiDE and use **Build**. The browser source entry is `ui/src/main.tsx`. In **Tests**, run all 61 browser cases or rerun any individual check. These checks exercise lists, editing, imports and exports, invitation records, approvals and prepared query bytes. They use the browser DOM and local fixtures. Deployments and live network transactions require separate integration checks.
+Open the repository in PsiDE and use **Build**. The browser source entry is `ui/src/main.tsx`. In **Tests**, run all 61 browser cases or rerun any individual check. These checks exercise lists, editing, imports and exports, invitation records, approvals and prepared query bytes. They use the browser DOM and local fixtures. The separate [Home scenario](../tests/devices.users.json) builds the real Contacts Wasm and checks private sync, offline changes and reconnects on a disposable test chain. Deployments and live network transactions require separate integration checks.
 
 For a strict check from a shell, set `PSIDE_SDK` to the directory containing PsiDE's `host.mjs`, `typecheck.mjs` and `sdk/` directory.
 

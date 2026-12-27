@@ -23,8 +23,8 @@ export const SaveList = ({
                 <DialogTitle>Save my contacts as a file</DialogTitle>
             </DialogHeader>
             <p>
-                Your contacts are kept on this device only. To have them on another device, save them as a file here
-                and bring the file in there.
+                Save a backup before clearing local storage. If you cannot connect both devices to Home at the same
+                time, you can import this file on the other device.
             </p>
             <p>Anyone who has the file can read your contacts&apos; names and notes.</p>
             {said && <p role="alert" data-testid="said">{said}</p>}

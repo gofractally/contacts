@@ -2,11 +2,11 @@
 //! `/client/client-plugin.wasm`).
 //!
 //! A contact is an account the user gave a name of their own (a nickname)
-//! and perhaps a note. THE LIST IS THE USER'S AND STAYS ON THEIR DEVICE: it
-//! is a persistent table of this plugin, kept by the host for this device
-//! and this user; it is never on the chain and no other app's plugin can
-//! read it. It moves to another device as a text the user exports here and
-//! imports there.
+//! and perhaps a note. Supervisor keeps the persistent Contact table for
+//! this user, app and network. With device sync, Supervisor shares those
+//! rows with the user's other signed-in devices. Other apps cannot read
+//! this table. No contact list is kept on the chain. Permissions and
+//! pending prompts stay local to the device that issued them.
 //!
 //! - The app's own views READ LIVE (`live`, the module [`live`]): the list,
 //!   one contact, the status, the apps that may look up names and the
@@ -223,6 +223,10 @@ interface! {
         /// Changes the nickname and the note of a contact.
         fn edit(account: String, nickname: String, note: String) -> Outcome;
         fn remove(account: String) -> Outcome;
+        /// Invalidate cached rows after Supervisor commits incoming changes.
+        /// Called on the app's own channel. The keys identify rows to read
+        /// from local storage. This call never accepts row data or writes.
+        fn shared_changed(table: String, keys: Vec<Vec<u8>>);
         /// The whole list as a text the user can save (JSON): what
         /// `import_list` takes, here or on another device.
         fn export_list() -> String;

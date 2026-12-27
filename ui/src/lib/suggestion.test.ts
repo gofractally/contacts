@@ -24,7 +24,7 @@ describe("what the approval page says", () => {
         const words = wordsFor(asking("carol\nMom\n/"), "alice", "alice", false);
         expect(words).toEqual({
             title: "Add @carol as a contact?",
-            about: "The invite app suggests them. Your contacts stay on this device; it is told only whether you added them.",
+            about: "The invite app suggests them. It learns only whether you added them.",
             more: "",
             answer: "add",
             naming: true,

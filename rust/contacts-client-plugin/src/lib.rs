@@ -2,16 +2,18 @@
 //!
 //! WHERE THE LIST LIVES. In the persistent table `Contact`, kept by the
 //! host for this device and this user (the host keys what it keeps by
-//! network, user and app). Nothing of it is on the chain, and no other
-//! app's plugin can read the table.
+//! network, user and app). Supervisor can sync these rows with the same
+//! user's other devices while only Home is open. Permissions, settings
+//! and requests stay on this device. The list stays off the chain, and
+//! no other app's plugin can read the table.
 //!
 //! WHAT A VIEW SHOWS IS A LIVE QUERY (`live`, `contacts_client_api::live`),
 //! answered from what the plugin HOLDS ([`Held`]): its rows are read once
 //! after it starts, into memory, in the order the list is shown in and by
 //! nickname; from then on every row this plugin writes or erases is folded
 //! into what is held as the host confirms it ([`wrote`]), and every open
-//! query is answered again. Nothing is read again because something
-//! changed, and no view is sent an event to read by.
+//! query is answered again. For incoming device changes, shared_changed
+//! reads only the affected keys from the committed local table.
 //!
 //! WHAT IT ASKS OF OTHERS.
 //! - Its own service, by query through the host: whether an account
@@ -176,12 +178,26 @@ impl Held {
         self.rows.get(account)
     }
 
-    /// The account a nickname (in lower case) is the name of.
+    // Two devices can independently assign the same nickname while
+    // offline. Keep both contacts visible, and never guess who to pay.
+    fn matching(&self, nick: &str) -> &[(String, String)] {
+        let first = self.nicks.partition_point(|(n, _)| n.as_str() < nick);
+        let rest = &self.nicks[first..];
+        &rest[..rest.partition_point(|(n, _)| n == nick)]
+    }
+
     pub fn nick(&self, nick: &str) -> Option<&String> {
-        self.nicks
-            .binary_search_by(|(n, _)| n.as_str().cmp(nick))
-            .ok()
-            .map(|at| &self.nicks[at].1)
+        match self.matching(nick) {
+            [(_, account)] => Some(account),
+            _ => None,
+        }
+    }
+
+    fn taken_by(&self, nick: &str, except: &str) -> Option<String> {
+        self.matching(nick)
+            .iter()
+            .find(|(_, account)| account != except)
+            .map(|(_, account)| account.clone())
     }
 
     /// `row` is in the list from now on, in its place (instead of what was
@@ -381,14 +397,34 @@ async fn loaded() -> Result<()> {
     result
 }
 
+// Decode rows independently. One corrupt local record must not hide the
+// rest of the address book or substitute a different account for its key.
+// Leave malformed bytes in storage for repair and never log contact data.
+fn stored_contact(key: &[u8], bytes: &[u8]) -> Option<Kept> {
+    let row = psio::from_pssz::<Kept>(bytes).ok()?;
+    if psio::to_key(&row.account) != key {
+        return None;
+    }
+    let mut checked = clean(&row.account, &row.nickname, &row.note).ok()?;
+    checked.added_at = row.added_at;
+    (row == checked).then_some(row)
+}
+
 async fn load() -> Result<()> {
     LOADS.with(|l| l.set(l.get() + 1));
     let mut read = Held::default();
     let mut page = Page::first(pcp::page::MAX_PAGE);
     loop {
-        let rows = Table::<Kept>::new().range(page).await?;
-        for row in rows.nodes() {
-            read.put(row.clone());
+        let rows = host::proxy()
+            .table_range(<Kept as pcp::Row>::NAME.to_string(), page)
+            .await?;
+        for edge in rows.edges {
+            let key = pcp::page::key_of(&edge.cursor)?;
+            if let Some(row) = stored_contact(&key, &edge.node) {
+                read.put(row);
+            } else {
+                pcp::log("Contacts skipped an invalid local row");
+            }
         }
         if !rows.page_info.has_next_page {
             break;
@@ -594,7 +630,7 @@ async fn place(mut row: Kept, add: bool, exist: &BTreeMap<String, bool>) -> Resu
     // and taken in one step (`taking`), and given back when the write is
     // answered.
     if !nick.is_empty() {
-        if let Some(taken) = held(|h| h.nick(&nick).filter(|a| **a != row.account).cloned()) {
+        if let Some(taken) = held(|h| h.taken_by(&nick, &row.account)) {
             return Ok(trouble(
                 problem::NICKNAME_TAKEN,
                 format!(
@@ -607,7 +643,7 @@ async fn place(mut row: Kept, add: bool, exist: &BTreeMap<String, bool>) -> Resu
             return Err(Error::new("the contact was changed meanwhile: try again"));
         }
     }
-    if let Some(taken) = held(|h| h.nick(&row.account).filter(|a| **a != row.account).cloned()) {
+    if let Some(taken) = held(|h| h.taken_by(&row.account, &row.account)) {
         return Ok(trouble(
             problem::NICKNAME_TAKEN,
             format!(
@@ -778,7 +814,13 @@ async fn resolve_text(text: &str) -> Result<Option<String>> {
             return Ok(Some(name.clone()));
         }
     }
-    if let Some(account) = held(|h| h.nick(&text.trim().to_lowercase()).cloned()) {
+    let nick = text.trim().to_lowercase();
+    if held(|h| h.matching(&nick).len() > 1) {
+        return Err(Error::new(
+            "Several contacts have that nickname. Use the account name or rename a contact.",
+        ));
+    }
+    if let Some(account) = held(|h| h.nick(&nick).cloned()) {
         return Ok(Some(account));
     }
     let Some(name) = name else { return Ok(None) };
@@ -818,8 +860,8 @@ impl ApiHandler for Contacts {
         loaded().await?;
         card.lines.push(match held(Held::len) {
             0 => "No contacts yet".to_string(),
-            1 => "1 contact, kept on this device".to_string(),
-            n => format!("{n} contacts, kept on this device"),
+            1 => "1 contact".to_string(),
+            n => format!("{n} contacts"),
         });
         let waiting = held(|h| h.asked.len());
         if waiting > 0 {
@@ -1007,6 +1049,55 @@ impl ApiHandler for Contacts {
         });
         emit().contacts_changed();
         Ok(Outcome::default())
+    }
+
+    async fn shared_changed(&self, table: String, keys: Vec<Vec<u8>>) -> Result<()> {
+        mine()?;
+        if table != <Kept as pcp::Row>::NAME || state(|s| s.phase == Phase::New) {
+            // A cold instance will read the current rows on first use.
+            return Ok(());
+        }
+        loaded().await?;
+        let mut changed = false;
+        for key in keys {
+            let Ok(account) = psio::key::from_key::<String>(&key) else {
+                continue;
+            };
+            if account_name(&account).as_ref() != Some(&account) {
+                continue;
+            }
+            loop {
+                // A local edit or a second notification can complete while
+                // the get is in flight. Retry only if this row changed.
+                let before = held(|h| h.row(&account).cloned());
+                let after = host::proxy()
+                    .table_get(table.clone(), key.clone())
+                    .await?
+                    .and_then(|bytes| stored_contact(&key, &bytes));
+                if held(|h| h.row(&account) != before.as_ref()) {
+                    continue;
+                }
+                if after != before {
+                    HELD.with(|h| {
+                        let mut held = h.borrow_mut();
+                        match after {
+                            Some(row) => held.put(row),
+                            None => {
+                                held.take(&account);
+                            }
+                        }
+                        changed = true;
+                    });
+                }
+                break;
+            }
+        }
+        if changed {
+            pcp::rt::state_changed();
+            announce();
+            emit().contacts_changed();
+        }
+        Ok(())
     }
 
     async fn export_list(&self) -> Result<String> {

@@ -391,7 +391,7 @@ fn an_empty_list_says_how_to_begin_and_that_the_old_list_is_not_carried_over() {
     let played = Played::default().open();
     let screen = &played.screen;
     assert!(
-        screen.contains("Your contacts   0 contacts · kept on this device only"),
+        screen.contains("Your contacts   0 contacts · private"),
         "{screen}"
     );
     assert!(screen.contains("No contacts yet."), "{screen}");
@@ -825,7 +825,7 @@ fn an_app_suggesting_a_contact_is_shown_by_this_view_and_the_user_adds_it_or_not
         "{screen}"
     );
     assert!(
-        screen.contains("invite is told only whether carol is one of them now."),
+        screen.contains("invite learns only whether carol is in your contacts."),
         "{screen}"
     );
     let screen = played.key("a").to_string();

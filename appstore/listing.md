@@ -15,7 +15,10 @@ name you remember and check the account before sending a payment.
 
 ## Moving to another device
 
-Contacts keeps the address book on this device. Save a copy before
-clearing local storage or switching devices. Import that copy on the
-new device. Anyone with the exported file can read its contents,
-including your notes.
+With device sync available, open Home on both devices and sign in to
+the same account on the same network. Check sync in the account menu.
+Contacts can stay closed. Nicknames, notes and removals sync between
+devices. Each device keeps its own permissions and pending requests.
+
+Save a backup before clearing local storage or if the devices cannot
+connect. Anyone with the exported file can read your contacts and notes.

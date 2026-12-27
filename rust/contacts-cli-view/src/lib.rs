@@ -273,7 +273,7 @@ fn redraw() {
                     lines.push(Line::styled(format!("Add {account} to your contacts?"), head));
                     lines.push(Line::from(""));
                     lines.push(Line::from(format!("  The app {app} suggests it{}.", if nickname.is_empty() { String::new() } else { format!(", called “{nickname}”") })));
-                    lines.push(Line::from(format!("  Your contacts stay on this device. {app} is told only whether {account} is one of them now.")));
+                    lines.push(Line::from(format!("  {app} learns only whether {account} is in your contacts.")));
                     lines.push(Line::from("  You can change the nickname afterwards (e)."));
                     lines.push(Line::from(""));
                     hits.push((lines.len(), "a".to_string()));
@@ -315,8 +315,8 @@ fn redraw() {
                         }
                         _ => {
                             let count = match &b.status {
-                                Some(status) if status.contacts == 1 => "1 contact · kept on this device only".to_string(),
-                                Some(status) => format!("{} contacts · kept on this device only", status.contacts),
+                                Some(status) if status.contacts == 1 => "1 contact · private".to_string(),
+                                Some(status) => format!("{} contacts · private", status.contacts),
                                 None => String::new(),
                             };
                             lines.push(Line::styled(format!("Your contacts   {count}"), head));

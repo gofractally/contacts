@@ -2,7 +2,7 @@
   "name": "Contacts",
   "version": "0.29.0",
   "scope": "network",
-  "description": "Your contacts: accounts you gave a name of your own, kept on your device",
+  "description": "Private account nicknames and notes with device sync through Home",
   "depends": [
     {
       "name": "Accounts",

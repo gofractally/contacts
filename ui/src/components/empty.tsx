@@ -20,8 +20,8 @@ export const NoContacts = ({
         <h2 className="text-lg font-semibold">You have no contacts yet.</h2>
         <p>
             A contact is an account you gave a name of your own, so that you can find it again and recognise it.
-            Your contacts are kept on this device only. Nobody else can see them, and they are not stored on the
-            network.
+            Your contacts stay off the blockchain. Home can sync them between devices signed in to the same account
+            on this network.
         </p>
         <p>
             <Button onClick={onAdd} data-testid="add">Add a contact</Button>

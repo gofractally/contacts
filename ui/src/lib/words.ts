@@ -3,9 +3,9 @@
 // sentences are the plugin's (`Outcome.text`), shown as they are.
 import type { Contact, Imported } from "./plugin";
 
-/** "3 contacts · kept on this device only" */
+/** "3 contacts · private" */
 export const countLine = (contacts: number): string =>
-    `${contacts} ${contacts === 1 ? "contact" : "contacts"} · kept on this device only`;
+    `${contacts} ${contacts === 1 ? "contact" : "contacts"} · private`;
 
 /** The first line of a row: the user's own nickname for the person, else the name their profile gives, else the account. */
 export const nameShown = (contact: Pick<Contact, "account" | "nickname"> & { display_name?: string }) =>

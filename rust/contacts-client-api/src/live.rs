@@ -24,9 +24,8 @@
 //! FROM IS ON THIS DEVICE: the user's list, the permissions they gave and
 //! the requests that wait are this plugin's own rows, which no chain and
 //! no service says. The plugin holds them in memory, in the order the list
-//! is shown in and by nickname, and answers from that; every change of
-//! them is made by this plugin and said to every open query as it is
-//! written.
+//! is shown in and by nickname. Live queries reflect both local edits and
+//! changes to Contact rows synced by Supervisor from another device.
 //!
 //! WHAT AN ACCOUNT SAYS OF ITSELF (`displayName`, `bio`, `picture`) is
 //! Profiles' to say: the plugin keeps ONE LIVE QUERY OPEN ON PROFILES'
