@@ -80,6 +80,25 @@ const choose = async (file: File) => {
     await settle();
 };
 
+// File.text() can outlive the render turns used by press(). Wait for the
+// actual import result, including the rejection notice for an invalid file.
+const waitForImport = async (id: "brought-in" | "said") => {
+    if (find(id)) return;
+    await new Promise<void>((resolve, reject) => {
+        const observer = new MutationObserver(() => {
+            if (!find(id)) return;
+            observer.disconnect();
+            clearTimeout(timeout);
+            resolve();
+        });
+        const timeout = setTimeout(() => {
+            observer.disconnect();
+            reject(new Error("No import result for " + id + " in " + text().slice(-180)));
+        }, 5000);
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+};
+
 const alice = () =>
     new FakePlugin("alice")
         .has("carol", "Aunt Carol", "lives in Lyon", { display_name: "Carol Jones", avatar: "/avatar/carol", bio: "Gardener." })
@@ -471,6 +490,7 @@ describe("saving the list and bringing it in", () => {
         expect(find("file-name")!.textContent).toBe("contacts.json");
         await press(find("use-file"));
         await press(button("Bring in"));
+        await waitForImport("brought-in");
         expect(plugin.made("import_list")).toEqual([{ text: "the text", replace: true }]);
         expect(text()).toContain("Brought in");
         expect(text()).toContain("12 added, 3 you already had, 2 left out.");
@@ -488,6 +508,7 @@ describe("saving the list and bringing it in", () => {
         await menu("Bring in a saved list");
         await choose(new File(["{"], "notes.txt"));
         await press(button("Bring in"));
+        await waitForImport("said");
         expect(plugin.made("import_list")).toEqual([{ text: "{", replace: false }]);
         expect(find("said")!.textContent).toBe("That text is cut off or was changed: it cannot be read as a list of contacts.");
         expect(find("brought-in")).toBeNull();

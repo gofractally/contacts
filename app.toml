@@ -1,0 +1,21 @@
+account = "contacts"
+
+[service]
+source = "rust/contacts"
+
+[plugin]
+source = "rust/contacts-client-plugin"
+
+[cli]
+source = "rust/contacts-cli-view"
+
+[pages]
+source = "site"
+entry = "ui/src/main.tsx"
+
+[pages.policy]
+img-src = "'self' data: branding.{{root}}"
+connect-src = "'self' profiles.{{root}}"
+
+[dependencies]
+"profiles" = "Show the profile information of a selected contact."
