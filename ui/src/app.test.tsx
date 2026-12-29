@@ -27,7 +27,8 @@ import { TOGGLE, TEXT, STATUS, METRIC, type Edit, type LocalSettings, type Snaps
 import { App, type Dock } from "./app";
 import { Face } from "./components/face";
 import { flushSync } from "react-dom";
-import "../../site/account-robots.js";
+import { Pictures } from "./hooks/use-picture";
+import { picture } from "./lib/pictures";
 
 // The account menu is the host's, not this app's.
 // The browser's part of "Save file".
@@ -110,24 +111,24 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root?.unmount()); });
 
 describe("account images", () => {
-    const render = async (size:number, avatar:string, photo?:string) => {
-        await act(async () => root.render(<Face contact={{account:"bob",avatar}} size={size} photo={photo} />));
-    };
-    const art = (kind:string) => {
-        const css = find(kind)!.style.backgroundImage;
-        const prefix = "data:image/svg+xml,";
-        return decodeURIComponent(css.slice(css.indexOf(prefix)+prefix.length,css.lastIndexOf("%3E")+3));
-    };
-    it("draws the canonical robot and rim at both sizes without fetching untrusted pictures", async () => {
+    it("keeps Accounts artwork in image context and rejects untrusted photos", async () => {
         root = createRoot(document.body.appendChild(document.createElement("div")));
-        for (const size of [32,88]) {
-            await render(size,"https://pictures.invalid/someone");
+        const plugin = new FakePlugin("alice");
+        for (const size of [32, 88]) {
+            await act(() => root.render(<Pictures.Provider value={plugin}>
+                <Face contact={{account:"bob",avatar:"https://pictures.invalid/bob"}} size={size} />
+                <Face contact={{account:"carol",avatar:"/avatar/carol"}} size={size} photo="" />
+                <Face contact={{account:"bob",avatar:""}} size={size} />
+            </Pictures.Provider>));
             expect(find("picture")).toBeNull();
-            expect(art("robot")).toBe(contactsPersonCoin("bob",size,false));
-            await render(size,"/avatar/bob","");
-            expect(find("picture")).toBeNull();
-            expect(art("robot")).toBe(contactsPersonCoin("bob",size,false));
+            const faces = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="robot"]'));
+            expect(faces).toHaveLength(3);
+            expect(faces[0].querySelector<HTMLImageElement>("img.account-art")!.src).toContain("data:image/svg+xml,");
+            expect(decodeURIComponent(faces[1].querySelector<HTMLImageElement>("img.account-art")!.src)).toContain('data-test="carol"');
+            expect(faces[0].querySelector<HTMLImageElement>("img.account-art")!.src).toBe(faces[2].querySelector<HTMLImageElement>("img.account-art")!.src);
+            expect(faces[0].querySelector("svg")).toBeNull();
         }
+        expect(plugin.pictureRequests).toEqual([32,88].map(size => ({accounts:["bob","carol"],size})));
     });
     it("binds a hashed photo to its account and keeps its rim and revision", async () => {
         root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -140,7 +141,6 @@ describe("account images", () => {
         };
         show(raw);
         expect(find("picture")?.getAttribute("src")).toBe("/avatar/%23jjrvopyredzqa?v=1428");
-        expect(art("portrait")).toBe(contactsPersonCoin(account,88,true).replace(/<image [^>]*\/>/,""));
         for (const other of ["/avatar/#ijrvopyredzqa?v=1428", "/avatar/bob", "/avatar/%23jjrvopyredzqa", raw+"#other"]) {
             show(other);
             expect(find("picture")).toBeNull();
@@ -148,31 +148,45 @@ describe("account images", () => {
     });
     it("keeps the full account rim around a local photo preview, with a fallback on image error", async () => {
         root = createRoot(document.body.appendChild(document.createElement("div")));
-        const picture = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'], {type:"image/svg+xml"});
-        const preview = URL.createObjectURL(picture);
+        const plugin = new FakePlugin("alice");
+        const face = (photo?:string) => <Pictures.Provider value={plugin}>
+            <Face contact={{account:"bob", avatar:""}} size={88} photo={photo} />
+        </Pictures.Provider>;
+        await act(() => root.render(face()));
+        const art = find("robot")!.querySelector<HTMLImageElement>("img.account-art")!.src;
+        expect(art).toContain("data:image/svg+xml,");
+        const preview = URL.createObjectURL(new Blob(["preview"]));
         try {
-            // Read the attributes before the isolated test frame can reject a blob
-            // load. Dispatch the failure explicitly below to check the fallback.
-            flushSync(() => root.render(<Face contact={{account:"bob", avatar:"/avatar/bob"}} size={88} photo={preview} />));
+            flushSync(() => root.render(face(preview)));
             const img = find<HTMLImageElement>("picture")!;
             expect(img.src).toBe(preview);
-            expect(img.style.width).toBe("72.3%");
-            expect(art("portrait")).toBe(contactsPersonCoin("bob",88,true).replace(/<image [^>]*\/>/,""));
-            await act(async () => img.dispatchEvent(new Event("error")));
+            expect(img.style.width).toBe("72%");
+            expect(find("portrait")!.querySelector<HTMLImageElement>("img.account-art")!.src).toBe(art);
+            await act(() => img.dispatchEvent(new Event("error")));
             expect(find("picture")).toBeNull();
-            expect(art("robot")).toBe(contactsPersonCoin("bob",88,false));
+            expect(find("robot")!.querySelector<HTMLImageElement>("img.account-art")!.src).toBe(art);
+            expect(plugin.pictureRequests).toHaveLength(1);
         } finally { URL.revokeObjectURL(preview); }
     });
 });
 
 describe("the list", () => {
+    it("splits long picture lists at 64, preserving positions and deduplicating names", async () => {
+        const plugin = new FakePlugin("alice");
+        const names = Array.from({length: 66}, (_, n) => "account" + n);
+        const result = await Promise.all([...names, names[0]].map(name => picture(plugin, name, 32)));
+        expect(plugin.pictureRequests.map(r => r.accounts.length)).toEqual([64, 2]);
+        expect(result[0]).toBe(result[66]);
+        expect(decodeURIComponent(result[64]!.src)).toContain('data-test="account64"');
+    });
+
     it("draws the rows the plugin gives, in its order", async () => {
         const plugin = alice();
         // The sandbox blocks network images, so read the initial URL before
         // the browser reports the failed request and replaces the picture.
         let picture: string | null = null;
         const images = new MutationObserver(() => {
-            picture ??= row("carol")?.querySelector("img")?.getAttribute("src") ?? null;
+            picture ??= row("carol")?.querySelector('[data-testid="picture"]')?.getAttribute("src") ?? null;
         });
         images.observe(document.body,{childList:true,subtree:true});
         await show(plugin);
@@ -192,17 +206,10 @@ describe("the list", () => {
         // No profile photo means a locally generated account robot.
         expect(row("dave")!.textContent).toContain("dave");
         expect(row("bob")!.querySelector('[data-testid="robot"]')).not.toBeNull();
-        expect(row("bob")!.querySelector("img")).toBeNull();
+        expect(row("bob")!.querySelector('[data-testid="picture"]')).toBeNull();
     });
 
-    // These are pagination checks. Avoid decoding hundreds of background
-    // SVGs in the isolated test frame. In WebKit that can stall later File
-    // reads. Keep the full Face component and DOM, including the inline art.
-    // The next test's beforeEach removes this test-only style.
     function paginationFixture(count:number, digits:number) {
-        const style = document.createElement("style");
-        style.textContent = ".people .person-face {background-image:none !important}";
-        document.body.append(style);
         const plugin = new FakePlugin("alice");
         for (let i = 0; i < count; i++) plugin.has("friend" + String(i).padStart(digits, "0"));
         return plugin;
@@ -340,11 +347,11 @@ describe("the list", () => {
         expect(plugin.opened).toEqual(["list 0 20 null", "permissions"]);
     });
 
-    it("THE CONTRACT HAS NO CALL THAT READS: what is shown is watched, and nothing says 'something changed'", () => {
+    it("Contacts data is watched, and pictures are local calculations", () => {
         const source = (key: string) => sources[key];
         // What the person does, and nothing else. (`export_list` is the file the person asked for; `made_by_invite` is the welcome's question to the invite app.)
         const methods = source("lib/plugin.ts").match(/^ {4}(\w+): \{(?: args:|$)/gm)!.map((line) => line.trim().split(":")[0]);
-        expect(methods).toEqual(["add", "edit", "remove", "export_list", "import_list", "show_profiles", "made_by_invite", "revoke", "answer_request", "choose", "answer_suggestion"]);
+        expect(methods).toEqual(["pictures", "add", "edit", "remove", "export_list", "import_list", "show_profiles", "made_by_invite", "revoke", "answer_request", "choose", "answer_suggestion"]);
         const plugin = new FakePlugin("alice") as unknown as Record<string, unknown>;
         for (const gone of ["on", "emit"]) expect(gone in plugin, gone).toBe(false);
         for (const watch of ["watchList", "watchContact", "watchPermissions", "watchRequest"]) expect(typeof plugin[watch], watch).toBe("function");

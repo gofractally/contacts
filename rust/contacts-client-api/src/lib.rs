@@ -180,6 +180,8 @@ pub struct Imported {
 interface! {
     pub trait Api = "contacts" {
         fn login(user: String, service: String, chain: String);
+        /// Our view only. The Accounts plugin draws up to 64 account pictures, in order.
+        fn pictures(accounts: Vec<String>, size: u32) -> Vec<String>;
 
         /// What the directory says of each of up to [`directory::MAX_ACCOUNTS`]
         /// names, in the order asked. For ANY app's plugin, as the

@@ -28,6 +28,8 @@ const shown = (contact: Contact) => (contact.nickname || contact.account).toLowe
 
 export class FakePlugin implements ContactsPlugin {
     calls: Call[] = [];
+    // Local artwork requests are independent of reads and writes of account data.
+    pictureRequests: Methods["pictures"]["args"][] = [];
     list: Contact[] = [];
     granted: Granted[] = [];
     /** The accounts of the network, besides the contacts. */
@@ -165,6 +167,14 @@ export class FakePlugin implements ContactsPlugin {
     }
 
     async call<K extends keyof Methods>(method: K, args: Methods[K]["args"]): Promise<Methods[K]["result"]> {
+        if (method === "pictures") {
+            const request = args as Methods["pictures"]["args"];
+            this.pictureRequests.push(request);
+            // Only the envelope and border matter here. The artwork belongs to Accounts.
+            return request.accounts.map((name) =>
+                `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" data-test="${name}"><circle cx="50" cy="50" r="37" fill="none" stroke="#aaa" stroke-width="2"/></svg>`
+            ) as Methods[K]["result"];
+        }
         this.calls.push({ method, args: args as Record<string, unknown> });
         const answer = (): unknown => {
             switch (method) {

@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ProfileEditor, PublicProfile } from "../lib/profile";
 import { centered, drawPortrait, encodePortrait, openPortrait, pan, type Crop } from "../lib/portrait";
 import { why } from "../lib/words";
-import { drawing } from "../lib/face";
+import { usePicture } from "../hooks/use-picture";
 import { Face } from "./face";
 import { Toolbar } from "./chrome";
 import "./profile-editor.css";
@@ -29,7 +29,7 @@ export function EditProfile({owner,editor,cancel,saved,local=false}:Props) {
     const [remove,setRemove]=useState(false);
     const [crop,setCrop]=useState(centered);
     const preview=useRef<HTMLCanvasElement>(null);
-    const rim=useMemo(()=>local ? undefined : drawing(owner,portraitSize,true),[owner,local]);
+    const rim=usePicture(local || !image ? "" : owner, portraitSize);
     const picker=useRef<HTMLInputElement>(null);
     const mounted=useRef(false);
     const choosing=useRef(0);
@@ -152,7 +152,8 @@ export function EditProfile({owner,editor,cancel,saved,local=false}:Props) {
                         if(delta){e.preventDefault();setCrop(pan(image,crop,...delta));}
                     }}>
                     {image ? <span aria-hidden="true" className="person-face" data-testid="draft-portrait"
-                        style={{width:portraitSize,height:portraitSize,backgroundImage:rim?.backgroundImage}}>
+                        style={{width:portraitSize,height:portraitSize}}>
+                        {rim && <img className="account-art" src={rim.src} alt="" />}
                         <canvas ref={preview} width={256} height={256}
                             style={{width:rim?.diameter ?? "100%",height:rim?.diameter ?? "100%",borderRadius:"50%"}} />
                     </span> : <Face contact={{account:owner,avatar:original.avatar}} photo={photo} privatePhoto={local} size={portraitSize} />}

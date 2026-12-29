@@ -796,7 +796,27 @@ mod invite_app {
     }
 }
 
+// Project just the local Accounts call. This keeps the renderer and its assets
+// in Accounts, with typed PSSZ arguments and results on both plugin boundaries.
+mod accounts {
+    psibase_client_plugin::interface! {
+        pub trait Api = "accounts" {
+            fn pictures(accounts: Vec<String>, size: u32) -> Vec<String>;
+        }
+    }
+}
+
 impl ApiHandler for Contacts {
+    async fn pictures(&self, accounts: Vec<String>, size: u32) -> Result<Vec<String>> {
+        mine()?;
+        if accounts.len() > 64 {
+            return Err(Error::new("ask for at most 64 account pictures at a time"));
+        }
+        accounts::api::Proxy(psibase_client_plugin::Remote::new("accounts"))
+            .pictures(accounts, size)
+            .await
+    }
+
     async fn roots_of(&self, accounts: Vec<String>) -> Result<Vec<Entry>> {
         directory::Directory.roots_of(accounts).await
     }

@@ -32,7 +32,6 @@
         <meta name="referrer" content="no-referrer" />
         <meta name="color-scheme" content="dark light" />
         <script src="/preferences.js"></script>
-        <script src="/account-robots.js"></script>
         <!-- This page uses only the host (shared-ui/lib/host-only.ts). -->
         <meta name="psibase-plugins" content="host-only" />
         <title>Your answer · Contacts</title>
@@ -54,8 +53,9 @@
             .hero { display: grid; justify-items: center; gap: 10px; margin: 8px 0 18px; text-align: center; }
             .hero h1 { margin: 6px 0 0; }
             .hero p { margin: 0; color: var(--dim); max-width: 300px; }
-            .face { display:grid; grid-template:100% / 100%; place-items:center; flex-shrink:0; background:center / contain no-repeat; }
-            .face img { border-radius:50%; display:block; object-fit:cover; }
+            .face { display:grid; grid-template:100% / 100%; place-items:center; flex-shrink:0; }
+            .face .account-art { width:100%; height:100%; }
+            .face img { grid-area:1 / 1; border-radius:50%; display:block; object-fit:cover; }
             button, input, textarea { font: inherit; color: inherit; }
             button { cursor: pointer; }
             .field { display: block; width: 100%; min-height: 48px; margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }

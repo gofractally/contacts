@@ -133,11 +133,10 @@
     display:grid;
     grid-template:100% / 100%;
     place-items:center;
-    background-position:center;
-    background-size:contain;
-    background-repeat:no-repeat;
 }
-.person-face > img {
+.person-face > .account-art { width:100%; height:100%; }
+.person-face > img, .person-face > canvas {
+    grid-area:1 / 1;
     object-fit:cover;
     border-radius:50%;
 }

@@ -59,13 +59,13 @@ const begin = async (state: ClientPluginState) => {
     if (!inviter) return draw("Contacts", "Nobody was named to add.", false);
     const who = inviter;
     const face = $("face");
-    drawFace(face, who, 96);
+    drawFace(plugin, face, who, 96);
     face.hidden = false;
     let picture = "";
     plugin.watchContact(who, (item) => {
         if (item.error !== undefined) say(item.error, true);
         const kept = item.data;
-        if ((kept?.avatar || "") !== picture) drawFace(face, who, 96, (picture = kept?.avatar || ""));
+        if ((kept?.avatar || "") !== picture) drawFace(plugin, face, who, 96, (picture = kept?.avatar || ""));
         if (kept) return draw(`@${who} is one of your contacts`, "Nothing more to do here.", false);
         draw(`Add @${who} as a contact?`, "They invited you. Contacts are people you can find, pay and message quickly.", true);
     });

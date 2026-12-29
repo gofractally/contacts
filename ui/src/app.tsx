@@ -17,6 +17,7 @@ import { ContactList } from "./components/contact-list";
 import { MyCard, MyCardButton, useSelf } from "./components/my-card";
 import { NoContacts, SignedOut } from "./components/empty";
 import { BringIn, BroughtIn, SaveList } from "./components/transfer";
+import { Pictures } from "./hooks/use-picture";
 import { useContacts } from "./hooks/use-contacts";
 import {
     type Contact,
@@ -249,6 +250,7 @@ export const App = ({ plugin, dock, openSibling }: {
     }, [active, selected]);
     const ready = user && status;
     return (
+        <Pictures.Provider value={plugin}>
         <PhotoBook api={plugin.cards} owner={user||""} preview={!!plugin.profile?.preview}>
         <main className="address-book" data-open={!!open} data-signed={!!user}>
             <aside className="sidebar" aria-label="Address book">
@@ -330,5 +332,6 @@ export const App = ({ plugin, dock, openSibling }: {
             </Dialog>
         </main>
         </PhotoBook>
+        </Pictures.Provider>
     );
 };

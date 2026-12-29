@@ -20,5 +20,6 @@ img-src = "'self' data: branding.{{root}} blob:"
 connect-src = "'self' blob: data:"
 
 [dependencies]
+"accounts" = "Draw account pictures locally, including when offline."
 "civility" = "Apply your local text policy before publishing a public name or biography."
 "veil" = "Check images before publishing an avatar or displaying pictures."

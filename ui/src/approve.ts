@@ -126,7 +126,7 @@ const draw = (user: string | null | undefined, known: boolean) => {
     const suggestion = words.add ? suggestionOf(asking) : undefined;
     const face = $("face");
     face.hidden = !suggestion;
-    if (suggestion) drawFace(face, suggestion.account, 96, knownPhoto);
+    if (suggestion) drawFace(plugin, face, suggestion.account, 96, knownPhoto);
     else face.replaceChildren();
     return suggestion;
 };
@@ -179,7 +179,7 @@ const row = (contact: Contact) => {
     const face = document.createElement("span");
     face.className = "face";
     face.setAttribute("aria-hidden","true");
-    drawFace(face,contact.account,36,contact.avatar);
+    drawFace(plugin, face,contact.account,36,contact.avatar);
     const lines = document.createElement("span");
     button.append(face,lines);
     const name = contact.nickname || contact.display_name;
