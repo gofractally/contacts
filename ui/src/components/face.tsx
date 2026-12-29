@@ -10,7 +10,7 @@ export function Face({contact, size, photo, onBroken, privatePhoto}: {contact: P
     const src = source(contact, photo);
     const portrait = !!src && broken !== src;
     const local = privatePhoto && photo?.startsWith("blob:") && portrait;
-    const {src: art, diameter = "100%"} = usePicture(local ? "" : contact.account, size) ?? {};
+    const {src: art, diameter = "100%"} = usePicture(local ? "" : contact.account, size, portrait ? "rings" : "pictures") ?? {};
     // Veil can hide a decoded photo later. Restore the complete account
     // robot on that signal, exactly as we do on a failed image load.
     const picture=useRef<HTMLImageElement>(null);

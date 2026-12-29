@@ -146,7 +146,7 @@ describe("account images", () => {
             expect(find("picture")).toBeNull();
         }
     });
-    it("keeps the full account rim around a local photo preview, with a fallback on image error", async () => {
+    it("restores the robot if the photo fails while its ring is still loading", async () => {
         root = createRoot(document.body.appendChild(document.createElement("div")));
         const plugin = new FakePlugin("alice");
         const face = (photo?:string) => <Pictures.Provider value={plugin}>
@@ -157,12 +157,13 @@ describe("account images", () => {
         expect(art).toContain("data:image/svg+xml,");
         const preview = URL.createObjectURL(new Blob(["preview"]));
         try {
+            // The isolated frame rejects blob images. Trigger the failure in
+            // this turn, before the delayed ring can repaint the wrong face.
             flushSync(() => root.render(face(preview)));
             const img = find<HTMLImageElement>("picture")!;
             expect(img.src).toBe(preview);
-            expect(img.style.width).toBe("72%");
-            expect(find("portrait")!.querySelector<HTMLImageElement>("img.account-art")!.src).toBe(art);
             await act(() => img.dispatchEvent(new Event("error")));
+            expect(plugin.ringRequests).toEqual([{accounts:["bob"],size:88}]);
             expect(find("picture")).toBeNull();
             expect(find("robot")!.querySelector<HTMLImageElement>("img.account-art")!.src).toBe(art);
             expect(plugin.pictureRequests).toHaveLength(1);
@@ -175,7 +176,12 @@ describe("the list", () => {
         const plugin = new FakePlugin("alice");
         const names = Array.from({length: 66}, (_, n) => "account" + n);
         const result = await Promise.all([...names, names[0]].map(name => picture(plugin, name, 32)));
+        const rings = await Promise.all([...names, names[0]].map(name => picture(plugin, name, 32, "rings")));
         expect(plugin.pictureRequests.map(r => r.accounts.length)).toEqual([64, 2]);
+        expect(plugin.ringRequests).toEqual(plugin.pictureRequests);
+        expect(rings[0]).toBe(rings[66]);
+        expect(rings[0]!.diameter).toBe("72.34%");
+        expect(rings[0]!.src).not.toBe(result[0]!.src);
         expect(result[0]).toBe(result[66]);
         expect(decodeURIComponent(result[64]!.src)).toContain('data-test="account64"');
     });
@@ -351,7 +357,7 @@ describe("the list", () => {
         const source = (key: string) => sources[key];
         // What the person does, and nothing else. (`export_list` is the file the person asked for; `made_by_invite` is the welcome's question to the invite app.)
         const methods = source("lib/plugin.ts").match(/^ {4}(\w+): \{(?: args:|$)/gm)!.map((line) => line.trim().split(":")[0]);
-        expect(methods).toEqual(["pictures", "add", "edit", "remove", "export_list", "import_list", "show_profiles", "made_by_invite", "revoke", "answer_request", "choose", "answer_suggestion"]);
+        expect(methods).toEqual(["rings", "pictures", "add", "edit", "remove", "export_list", "import_list", "show_profiles", "made_by_invite", "revoke", "answer_request", "choose", "answer_suggestion"]);
         const plugin = new FakePlugin("alice") as unknown as Record<string, unknown>;
         for (const gone of ["on", "emit"]) expect(gone in plugin, gone).toBe(false);
         for (const watch of ["watchList", "watchContact", "watchPermissions", "watchRequest"]) expect(typeof plugin[watch], watch).toBe("function");

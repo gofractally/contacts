@@ -29,6 +29,7 @@ const shown = (contact: Contact) => (contact.nickname || contact.account).toLowe
 export class FakePlugin implements ContactsPlugin {
     calls: Call[] = [];
     // Local artwork requests are independent of reads and writes of account data.
+    ringRequests: Methods["rings"]["args"][] = [];
     pictureRequests: Methods["pictures"]["args"][] = [];
     list: Contact[] = [];
     granted: Granted[] = [];
@@ -167,13 +168,13 @@ export class FakePlugin implements ContactsPlugin {
     }
 
     async call<K extends keyof Methods>(method: K, args: Methods[K]["args"]): Promise<Methods[K]["result"]> {
-        if (method === "pictures") {
+        if (method === "pictures" || method === "rings") {
             const request = args as Methods["pictures"]["args"];
-            this.pictureRequests.push(request);
-            // Only the envelope and border matter here. The artwork belongs to Accounts.
-            return request.accounts.map((name) =>
-                `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" data-test="${name}"><circle cx="50" cy="50" r="37" fill="none" stroke="#aaa" stroke-width="2"/></svg>`
-            ) as Methods[K]["result"];
+            (method === "pictures" ? this.pictureRequests : this.ringRequests).push(request);
+            return request.accounts.map(name => {
+                const svg = `<svg xmlns="http://www.w3.org/2000/svg" data-test="${name}" data-kind="${method}"/>`;
+                return method === "pictures" ? svg : { svg, inside: 7234 };
+            }) as Methods[K]["result"];
         }
         this.calls.push({ method, args: args as Record<string, unknown> });
         const answer = (): unknown => {

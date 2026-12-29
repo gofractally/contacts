@@ -2,33 +2,32 @@ import type { ContactsPlugin } from "./plugin";
 
 // Coalesce a list's requests in the same turn. Keep only a small working set
 // per plugin instance. No photos, URLs or credentials go to Accounts.
+export type Art = "pictures" | "rings";
 export type Picture = { src: string; diameter: string };
 type Answer = (value: Picture | undefined) => void;
 type Reader = {
-    waiting: Map<number, Map<string, Answer>>;
+    waiting: Map<string, Map<string, Answer>>;
     cached: Map<string, Promise<Picture | undefined>>;
 };
 const readers = new WeakMap<ContactsPlugin, Reader>();
 
-// The last field border of the 100-unit picture bounds an ordinary <img>.
-// The returned SVG is used only in image context, never as DOM or markup.
-function image(svg: string): Picture | undefined {
-    if (!svg?.startsWith("<svg ")) return;
-    const border = /<circle cx="50" cy="50" r="([\d.]+)" fill="none" stroke="[^"]+" stroke-width="([\d.]+)"\/><\/svg>$/.exec(svg);
-    const width = border ? Number(border[1]) * 2 - Number(border[2]) : 0;
+// Accounts owns the geometry. The returned SVG is an image, never markup.
+function image(value: string | { svg: string; inside: number }): Picture | undefined {
+    const { svg, inside } = typeof value === "string" ? { svg: value, inside: 10000 } : value;
+    if (!svg?.startsWith("<svg ") || !Number.isInteger(inside) || inside <= 0 || inside > 10000) return;
     return {
         src: `data:image/svg+xml,${encodeURIComponent(svg)}`,
-        diameter: width > 0 && width <= 100 ? Number(width.toFixed(3)) + "%" : "100%",
+        diameter: inside / 100 + "%",
     };
 }
 
-async function send(plugin: ContactsPlugin, size: number, pending: Map<string, Answer>) {
+async function send(plugin: ContactsPlugin, size: number, art: Art, pending: Map<string, Answer>) {
     const entries = Array.from(pending);
     for (let i = 0; i < entries.length; i += 64) {
         const group = entries.slice(i, i + 64);
         const accounts = group.map(([name]) => name);
         try {
-            const images = await plugin.call("pictures", { accounts, size });
+            const images = await plugin.call(art, { accounts, size });
             if (images.length === accounts.length) {
                 group.forEach(([, answer], j) => answer(image(images[j])));
                 continue;
@@ -40,24 +39,25 @@ async function send(plugin: ContactsPlugin, size: number, pending: Map<string, A
     }
 }
 
-export function picture(plugin: ContactsPlugin, account: string, size: number) {
+export function picture(plugin: ContactsPlugin, account: string, size: number, art: Art = "pictures") {
     let reader = readers.get(plugin);
     if (!reader) {
         reader = { waiting: new Map(), cached: new Map() };
         readers.set(plugin, reader);
     }
     const { waiting, cached } = reader;
-    const key = size + ":" + account;
+    const bucket = art + ":" + size;
+    const key = bucket + ":" + account;
     const known = cached.get(key);
     if (known) return known;
-    let batch = waiting.get(size);
+    let batch = waiting.get(bucket);
     if (!batch) {
         batch = new Map();
-        waiting.set(size, batch);
+        waiting.set(bucket, batch);
         const pending = batch;
         void Promise.resolve().then(() => {
-            waiting.delete(size);
-            return send(plugin, size, pending);
+            waiting.delete(bucket);
+            return send(plugin, size, art, pending);
         });
     }
     const pending = batch;

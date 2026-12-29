@@ -83,6 +83,7 @@ export type Listed = { status: Status; contacts: Contact[]; total: number };
 
 /** WHAT THE PERSON DOES, and nothing else. */
 export type Methods = {
+    rings: { args: { accounts: string[]; size: number }; result: { svg: string; inside: number }[] };
     pictures: { args: { accounts: string[]; size: number }; result: string[] };
     add: {
         args: { account: string; nickname: string; note: string };

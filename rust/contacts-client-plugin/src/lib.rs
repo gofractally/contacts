@@ -796,25 +796,33 @@ mod invite_app {
     }
 }
 
-// Project just the local Accounts call. This keeps the renderer and its assets
+// Project only the two local Accounts calls. This keeps the renderer and its assets
 // in Accounts, with typed PSSZ arguments and results on both plugin boundaries.
 mod accounts {
+    use super::api::Ring;
     psibase_client_plugin::interface! {
         pub trait Api = "accounts" {
             fn pictures(accounts: Vec<String>, size: u32) -> Vec<String>;
+            fn rings(accounts: Vec<String>, size: u32) -> Vec<Ring>;
         }
     }
 }
 
+fn account_art(count: usize) -> Result<accounts::api::Proxy<Remote>> {
+    mine()?;
+    if count > 64 {
+        return Err(Error::new("ask for at most 64 account pictures at a time"));
+    }
+    Ok(accounts::api::Proxy(Remote::new("accounts")))
+}
+
 impl ApiHandler for Contacts {
     async fn pictures(&self, accounts: Vec<String>, size: u32) -> Result<Vec<String>> {
-        mine()?;
-        if accounts.len() > 64 {
-            return Err(Error::new("ask for at most 64 account pictures at a time"));
-        }
-        accounts::api::Proxy(psibase_client_plugin::Remote::new("accounts"))
-            .pictures(accounts, size)
-            .await
+        account_art(accounts.len())?.pictures(accounts, size).await
+    }
+
+    async fn rings(&self, accounts: Vec<String>, size: u32) -> Result<Vec<api::Ring>> {
+        account_art(accounts.len())?.rings(accounts, size).await
     }
 
     async fn roots_of(&self, accounts: Vec<String>) -> Result<Vec<Entry>> {

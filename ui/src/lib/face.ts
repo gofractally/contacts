@@ -30,19 +30,21 @@ export function drawFace(plugin: ContactsPlugin, node: HTMLElement, account: str
     if (photo) {
         photo.alt = "";
         photo.style.width = photo.style.height = "100%";
-        const unavailable = () => photo.remove();
+        const unavailable = () => {
+            if (current.get(node) === request) drawFace(plugin, node, account, size);
+        };
         photo.onerror = unavailable;
         photo.addEventListener("veil-blocked", unavailable, {once:true});
         photo.src = url;
         node.append(photo);
     }
-    void picture(plugin, account, size).then((art) => {
+    void picture(plugin, account, size, photo ? "rings" : "pictures").then((art) => {
         if (current.get(node) !== request || !art) return;
-        const robot = document.createElement("img");
-        robot.alt = "";
-        robot.className = "account-art";
-        robot.src = art.src;
-        node.prepend(robot);
+        const base = document.createElement("img");
+        base.alt = "";
+        base.className = "account-art";
+        base.src = art.src;
+        node.prepend(base);
         if (photo) photo.style.width = photo.style.height = art.diameter;
     });
 }
