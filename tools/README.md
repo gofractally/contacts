@@ -37,3 +37,16 @@ cargo test --manifest-path rust/Cargo.toml --workspace --locked --target-dir ../
 ```
 
 The native workspace does not exercise transactions on a live network. Keep chain and host integration checks separate.
+
+## Live directory test
+
+The `check_directory` example exercises the deployed service via a local Unix socket. It **creates a new account with auth-any and writes two versions of its public keys** on a disposable `playtest.localhost` chain only. It uses a random account name with `requireNew`, checks the expected chain ID before each transaction, and keeps the two temporary private seeds in the process. No wallet is involved.
+
+Use the native source layout above with the matching `psibase` command, a registered Contacts HTTP server, and its deployed service schema. Set `SOCKET` to the node's Unix socket and `CHAIN_ID` to the independently verified test chain ID in hexadecimal.
+
+```sh
+cargo build --manifest-path rust/Cargo.toml --locked --example check_directory --target-dir ../contacts-test-target
+../contacts-test-target/debug/examples/check_directory --disposable-playtest "$SOCKET" "$CHAIN_ID" "$(command -v psibase)"
+```
+
+The probe checks a current application signature, rejects a changed message, rotates keys, and verifies both the historical and current signatures. The public read returns only the two requested application signing keys and their versions.

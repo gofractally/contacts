@@ -109,7 +109,7 @@ pub fn verify_statement(
     digest: &[u8; 32],
     signature: &[u8],
 ) -> u8 {
-    use psibase::{kv_get, status_key, DbId, KvHandle, KvMode, StatusRow, Table};
+    use psibase::{status_key, DbId, KvHandle, KvMode, StatusRow, StatusRowPsszAccessors, Table};
     use psibase_app_keys as keys;
     if account.value == 0
         || app.value == 0
@@ -143,11 +143,17 @@ pub fn verify_statement(
         return 0;
     };
     let native = KvHandle::new(DbId::Native, &[], KvMode::Read);
-    let Ok(Some(chain)) = kv_get::<StatusRow, _>(&native, &status_key()) else {
+    // Use the node's native row, never a chain identifier from the caller.
+    // A typed view of the ID avoids decoding the evolving block and consensus fields.
+    let Some(bytes) = psibase::native::kv_get_bytes(&native, &psio::to_key(&status_key())) else {
+        return 0;
+    };
+    let row = psio::PsszView::<StatusRow>::trusted(&bytes);
+    let Ok(chain_id) = row.chainId().bytes().try_into() else {
         return 0;
     };
     let scope = keys::Scope {
-        chain_id: chain.chainId,
+        chain_id,
         account: account.value,
         app: app.value,
     };

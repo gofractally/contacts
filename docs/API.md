@@ -8,7 +8,7 @@ The authoritative interface is the schema embedded in the compiled service. The 
 
 ## Host requirements
 
-The service initializes accounts on their first write. No installer has to grant the app a role or provision a key. A public card and a public key registration are independent. Changing a photo, a name or a provider cannot modify signing keys.
+Contacts serves its own site and queries. On a first deployment register `contacts` as its own server with `http.registerServer` and check `GET /pql-schema`. The service initializes accounts on their first write. No installer has to grant the app a role or provision a key. A public card and a public key registration are independent. Changing a photo, a name or a provider cannot modify signing keys.
 
 * A compatible Home and Vault must publish an account’s keys to the directory used by its applications. A host that publishes to a separate `@key-roots` directory does not populate `@contacts`. Leave protected host operations on that directory until the host, authorizations and key lifecycle are upgraded together. An account without a directory entry cannot produce a successful verification here.
 * For a registered key, `verifyApp` checks the chain ID, signing account, application, context, digest and signature against the requested key version. It returns 1 for a current key, 2 for a valid historical key and 0 for invalid input or a missing key. Callers requiring a current signature must check for 1. See [the service implementation](../rust/contacts/src/directory.rs) and [the client lookup](../rust/contacts-client-plugin/src/directory/signing.rs).
