@@ -134,7 +134,7 @@
     grid-template:100% / 100%;
     place-items:center;
 }
-.person-face > .account-art { width:100%; height:100%; }
+.person-face > .account-art { width:100%; height:100%; border-radius:0; }
 .person-face > img, .person-face > canvas {
     grid-area:1 / 1;
     object-fit:cover;
