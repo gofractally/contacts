@@ -12,9 +12,9 @@
 import { type ClientPluginState, dock } from "@psibase/common-lib";
 
 import { livePlugin } from "./lib/live";
-import { pictureUrl, why } from "./lib/words";
+import { why } from "./lib/words";
 
-import { identiconElement } from "./identicon";
+import { drawFace } from "./lib/face";
 import { invitedBy } from "./invited";
 
 const plugin = livePlugin();
@@ -50,23 +50,7 @@ const draw = (title: string, about: string, offer: boolean) => {
     skip.classList.toggle("ghost", offer);
 };
 
-/**
- * The inviter's face: the identicon every app and the invite's own page draw for the name. A PICTURE COMES ONLY
- * THROUGH PROFILES' PLUGIN (as the Contacts plugin holds it: `avatar`, a path of the profiles app's site, asked for through this page's own host), so it is
- * drawn over the identicon only where the plugin has one. For an account that has just been made it has none yet:
- * Profiles has not been asked whether Contacts may read, and this page does not raise that question in the middle
- * of the welcome, nor ask the profiles site for a picture behind Profiles' back (it did until 2026-12-10).
- */
-const drawFace = (account: string, avatar = "") => {
-    const face = $("face");
-    face.replaceChildren(identiconElement(account, 96));
-    face.hidden = false;
-    if (!avatar) return;
-    const picture = new Image();
-    picture.alt = "";
-    picture.onload = () => face.replaceChildren(picture);
-    picture.src = pictureUrl(avatar);
-};
+// Use only the photo already supplied by Contacts, without requesting access here.
 $("face").hidden = true;
 
 const begin = async (state: ClientPluginState) => {
@@ -74,12 +58,14 @@ const begin = async (state: ClientPluginState) => {
     inviter = (await invitedBy(asked.get("inviter"), asked.get("invite"), state.user, (id) => plugin.call("made_by_invite", { id })))?.inviter;
     if (!inviter) return draw("Contacts", "Nobody was named to add.", false);
     const who = inviter;
-    drawFace(who);
+    const face = $("face");
+    drawFace(face, who, 96);
+    face.hidden = false;
     let picture = "";
     plugin.watchContact(who, (item) => {
         if (item.error !== undefined) say(item.error, true);
         const kept = item.data;
-        if (kept?.avatar && kept.avatar !== picture) drawFace(who, (picture = kept.avatar));
+        if ((kept?.avatar || "") !== picture) drawFace(face, who, 96, (picture = kept?.avatar || ""));
         if (kept) return draw(`@${who} is one of your contacts`, "Nothing more to do here.", false);
         draw(`Add @${who} as a contact?`, "They invited you. Contacts are people you can find, pay and message quickly.", true);
     });

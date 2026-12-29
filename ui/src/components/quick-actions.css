@@ -1,0 +1,10 @@
+.quick-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:clamp(6px,1vw,11px);margin:0 auto;width:100%;max-width:27rem;}
+.quick-actions>button{appearance:none;min-height:66px;flex:1 1 19%;min-width:55px;max-width:6.2rem;
+    padding:9px 3px;border-radius:15px;border:1px solid var(--line);background:var(--panel,Canvas);color:var(--blue);
+    display:flex;align-items:center;justify-content:center;flex-direction:column;gap:5px;
+    font-size:.79rem;font-weight:500;line-height:1.15;cursor:pointer;transition:background .15s;}
+.quick-actions span,.quick-actions small{overflow:hidden;text-overflow:ellipsis;max-width:100%;white-space:nowrap;}
+.quick-actions small{color:var(--sub);}
+.quick-actions>button:hover{background:color-mix(in srgb,var(--blue) 9%,Canvas);}
+.quick-actions>button:active{background:color-mix(in srgb,var(--blue) 16%,Canvas);}
+.quick-actions>button:focus-visible{outline:3px solid var(--blue);outline-offset:2px;}

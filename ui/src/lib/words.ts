@@ -19,23 +19,15 @@ export const dayOf = (seconds: number | string): string =>
         year: "numeric",
     });
 
-/** "12 added, 3 you already had, 2 left out." */
+/** "12 added, 3 kept, 2 skipped." */
 export const broughtIn = (result: Imported): string => {
     const said = [`${result.added} added`];
     if (result.changed > 0) said.push(`${result.changed} changed`);
-    if (result.kept > 0) said.push(`${result.kept} you already had`);
-    if (result.skipped.length > 0) said.push(`${result.skipped.length} left out`);
+    if (result.kept > 0) said.push(`${result.kept} kept`);
+    if (result.skipped.length > 0) said.push(`${result.skipped.length} skipped`);
     return `${said.join(", ")}.`;
 };
 
-/** The profiles app's site on this network, and a path of it. */
-export const profilesUrl = (
-    location: { protocol: string; host: string },
-    path = "/",
-): string => {
-    const network = location.host.split(".").slice(1).join(".");
-    return `${location.protocol}//profiles.${network}${path}`;
-};
 
 /** A call that gave no answer, in the words it came with. */
 export const why = (error: unknown): string => {
@@ -43,9 +35,9 @@ export const why = (error: unknown): string => {
     return /[.!?]$/.test(text) ? text : `${text}.`;
 };
 
-/**
- * Where a person's picture is asked for: `avatar` is a path of the profiles app's site, as Profiles' plugin gave
- * it, and a page asks another app's file THROUGH ITS OWN HOST (`/proxy/<service>/...`): the node refuses a page
- * that asks another app's host (an `<img>` there was answered 403 and the picture never showed).
- */
-export const pictureUrl = (avatar: string): string => (avatar.startsWith("/") ? `/proxy/profiles${avatar}` : avatar);
+/** Encode the raw account segment once. A literal # would start a fragment.
+ * Keep the photo revision outside the encoded segment for cache invalidation. */
+export const pictureUrl = (avatar: string): string => {
+    const match = /^\/avatar\/([a-z0-9-]+|#[a-p][a-z2-7]{10}[aiqy]a)(\?v=[0-9]+)?$/.exec(avatar);
+    return match ? `/avatar/${encodeURIComponent(match[1])}${match[2] ?? ""}` : "";
+};

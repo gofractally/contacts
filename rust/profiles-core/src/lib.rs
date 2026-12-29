@@ -1,4 +1,4 @@
-//! What the profiles service and its client plugin both say: the limits
+//! What Contacts and its client plugin both say: the limits
 //! of a profile, and the service's UI events. Declarations only: the
 //! service emits a value, the plugin decodes the same value, and what
 //! each does with it is its own code.
@@ -44,6 +44,29 @@ pub fn words_refused(display_name: &str, bio: &str) -> Option<&'static str> {
     None
 }
 
+/// The key an account publishes for an app (`AppKey`), plain: 33 bytes, a
+/// compressed point.
+pub const KIND_PLAIN: u8 = 1;
+/// The key an account publishes for an app (`AppKey`), extended: 65
+/// bytes, a compressed point and its chain code.
+pub const KIND_EXTENDED: u8 = 2;
+/// The account's own row (`Account`): its first-contact key. No app.
+pub const KIND_ACCOUNT: u8 = 3;
+/// The account's two key roots (`Roots`), the pair `set` writes. No app.
+pub const KIND_ROOTS: u8 = 4;
+
+/// The bytes of the data of a [`ui::ProfilesUi::KeyPublished`]: one byte
+/// that says how long the record's fixed part is, then two account
+/// numbers (8 each), the kind (1) and `on` (1). Every member is of a
+/// fixed size, so every event is exactly this long. A test holds this
+/// number against the event's declared type and against a packed event.
+pub const KEY_PUBLISHED_DATA: usize = 1 + 8 + 8 + 1 + 1;
+
+/// Packed size of an owner-only KeyPublished event.
+pub const KEY_PUBLISHED_RECORD: usize = 58;
+/// A public root rotation uses the same data and a public audience.
+pub const ROOT_ROTATION_RECORD: usize = 78;
+
 /// THE SERVICE'S UI EVENTS.
 pub mod ui {
     use crate::{MAX_BIO_BYTES, MAX_DISPLAY_NAME_BYTES, MAX_PROVIDER};
@@ -77,6 +100,36 @@ pub mod ui {
             bio: Option<BoundedString<MAX_BIO_BYTES>>,
             picture: Option<bool>,
             provider: Option<BoundedString<MAX_PROVIDER>>,
+        },
+        /// A PUBLISHED KEY ROW OF `account` IS ANOTHER THAN IT WAS: it was
+        /// written (`on`: the account has the row now) or removed (`on`
+        /// false: it has none). Only a rotation of existing roots is
+        /// public. All other changes are visible only to the owner.
+        ///
+        /// - `kind` [`crate::KIND_PLAIN`] or [`crate::KIND_EXTENDED`]: the
+        ///   account's key for `app`, of that kind (for a removal: the
+        ///   kind of the row that was removed). An app key is replaced by
+        ///   removing it and publishing another: two events.
+        /// - `kind` [`crate::KIND_ACCOUNT`]: the account's own row, its
+        ///   first-contact key. `app` is no account (0).
+        /// - `kind` [`crate::KIND_ROOTS`]: the account's key roots were
+        ///   first set (owner only) or replaced (public). Always `on`,
+        ///   with `app` zero. Invalidate cached signing keys for this
+        ///   account across applications when receiving this event.
+        ///
+        /// It is said only where the stored row changed: an action that
+        /// finds the row there and leaves it, or removes a row that is
+        /// not there, says nothing.
+        ///
+        /// It carries no key: a reader that shows the account's keys asks
+        /// the directory's query service for them, once, at the block the
+        /// event is delivered with.
+        #[bit(1)]
+        KeyPublished {
+            account: AccountNumber,
+            app: AccountNumber,
+            kind: u8,
+            on: bool,
         },
     }
 }
@@ -165,17 +218,19 @@ mod tests {
         let mut builder = SchemaBuilder::new();
         let events = ProfilesUi::ui_schema(&mut builder);
         let types = builder.finish();
-        // (`PROFILES_UI_EVENTS_JSON=<file>`: the document a build packs
-        // as `service/profiles.ui-events.json`, written there.)
-        if let Ok(file) = std::env::var("PROFILES_UI_EVENTS_JSON") {
+        // (`CONTACTS_UI_EVENTS_JSON=<file>`: the document a build packs
+        // as `service/contacts.ui-events.json`, written there.)
+        if let Ok(file) = std::env::var("CONTACTS_UI_EVENTS_JSON") {
             let text = psio::to_ijson(&psibase::UiEventsSchema {
-                service: psibase::AccountNumber::from_exact("profiles").unwrap(),
+                service: psibase::AccountNumber::from_exact("contacts").unwrap(),
                 types: types.clone(),
                 events: events.clone(),
             });
             std::fs::write(file, text).unwrap();
         }
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].name, "Changed");
+        assert_eq!(events[1].name, "KeyPublished");
         for event in &events {
             let (fixed, rest) = packed(&types, &event.r#type, 0);
             let Some(rest) = rest else {

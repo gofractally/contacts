@@ -1,8 +1,18 @@
 {
   "name": "Contacts",
-  "summary": "Accounts you gave a name of your own, kept on this device.",
+  "summary": "Contacts, private cards, one-time sharing and personal blocks on this device.",
   "category": "social",
   "links": {
     "source": "https://github.com/gofractally/contacts"
+  },
+  "settings": {
+    "version": 1,
+    "hosts": [
+      "contact"
+    ],
+    "selfCard": {
+      "publicProvider": "contacts",
+      "local": true
+    }
   }
 }

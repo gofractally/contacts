@@ -8,6 +8,7 @@ const { beforeEach, describe, expect, it } = suite("Plugin query fixtures");
 // (The node's library is not loaded: the module is handed the one played here.)
 
 import { livePlugin } from "./live";
+import { localSettings, type Snapshot } from "./settings";
 import type { ContactsPlugin, Live } from "./plugin";
 import { watchRows } from "./plugin";
 
@@ -62,6 +63,84 @@ beforeEach(() => {
     lib.sessionHandlers.clear();
     lib.state = { status: "live", user: "alice", reason: "" };
     plugin = livePlugin(made as never);
+});
+
+describe("app settings wire contract", () => {
+    it("uses the local app inventory and requests only an app name for the permission description", async () => {
+        const calls:number[][]=[];
+        const api = localSettings({
+            ...made, callAs: async (_owner:string,_method:string,{request}:{request:Uint8Array}) => {
+                calls.push([...request]);
+                return Uint8Array.of(5,0,0,0,5,0,0,0,1,83,104,111,112);
+            },
+        } as never);
+        const seen:string[][] = [];
+        const stop = api.inventory("alice",apps => seen.push(apps),e => {throw e;});
+        const watch = lib.opened[0];
+        expect([...watch.query]).toEqual([67,73,48,49]);
+        watch.onItem({block:0,pending:false,followed:true,answer:Uint8Array.of(4,0,0,0,115,104,111,112)});
+        watch.onItem({block:0,pending:false,followed:true,answer:new Uint8Array()});
+        stop();
+        expect(seen).toEqual([["shop"],[]]);
+        expect(await api.info("alice","shop")).toEqual({name:"Shop",blockChecks:true});
+        expect(calls).toEqual([[4,115,104,111,112]]);
+    });
+
+    it("checks and grants card access with the provider name and no contact ID", async () => {
+        const calls: [string,string,number[]][] = [];
+        const api = localSettings({
+            ...made,
+            callAs: async (owner:string, method:string, {request}:{request:Uint8Array}) => {
+                calls.push([owner,method,[...request]]);
+                return Uint8Array.of(method === "card_access" ? request[8] : 0);
+            },
+        } as never);
+        expect(await api.access("alice","shop")).toBe(false);
+        expect(await api.allow("alice","shop",true)).toBe(true);
+        expect(await api.allow("alice","shop",false,true)).toBe(false);
+        expect(await api.allow("alice","shop",true,true)).toBe(true);
+        expect(calls).toEqual([
+            ["alice","app_panel",[3,115,104,111,112]],
+            ["alice","card_access",[5,0,0,0,5,0,0,0,1,115,104,111,112]],
+            ["alice","card_access",[5,0,0,0,5,0,0,0,0,115,104,111,112]],
+            ["alice","card_access",[6,0,0,0,6,0,0,0,1,1,115,104,111,112]],
+        ]);
+    });
+
+    it("uses a scoped binary live query and preserves the full revision in edits", async () => {
+        // PSSZ Snapshot with revision 0x100000002 and one inherited off switch.
+        const answer = Uint8Array.of(12,0,0,0,2,0,0,0,1,0,0,0,12,0,0,0,4,0,0,0,13,0,0,0,13,0,0,0,1,0,0,0,0,13,0,0,0);
+        const calls: [string, string, number[]][] = [];
+        const api = localSettings({
+            ...made,
+            callAs: async (owner: string, name: string, {request}: {request: Uint8Array}) => {
+                calls.push([owner, name, [...request]]);
+                return answer;
+            },
+        } as never);
+        const seen: Snapshot[] = [];
+        const stop = api.watch("alice", "shop", "bob", s => seen.push(s), e => { throw e; });
+        const live = lib.opened[0];
+        // CA01 followed by (provider, account).
+        expect([...live.query]).toEqual([67,65,48,49,8,0,0,0,8,0,0,0,12,0,0,0,115,104,111,112,98,111,98]);
+        const push = () => live.onItem({ block: 0, pending: false, followed: true, answer });
+        push();
+        expect(seen).toEqual([{ revision: 4294967298n, values: [{ id: 13, inherited: true, number: 0, text: "" }] }]);
+        await api.save("alice", "shop", {
+            account: "bob", revision: seen[0].revision, value: { id: 13, inherited: false, number: 1, text: "" },
+        });
+        expect(calls).toEqual([["alice", "app_panel", [
+            2,8,0,0,0,8,0,0,0,12,0,0,0,115,104,111,112,16,0,0,0,16,0,0,0,2,0,0,0,1,0,0,0,
+            19,0,0,0,98,111,98,13,0,0,0,13,0,0,0,0,1,0,0,0,13,0,0,0,
+        ]]]);
+        lib.state.user = "eve";
+        push();
+        stop();
+        expect(live.stopped).toBe(true);
+        lib.state.user = "alice";
+        push();
+        expect(seen).toHaveLength(1);
+    });
 });
 
 describe("the pages' prepared queries", () => {

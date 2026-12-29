@@ -6,17 +6,21 @@
 // changes (a `Live` item). What the person DOES is a call (`Methods`): it
 // resolves when it was taken, or with the plugin's sentence, and answers
 // nothing to draw: what became of it comes as the next item of a watch.
-// THERE IS NO CALL THAT READS, and no event that says "something changed".
+// The public profile editor starts with a separate revision-bound snapshot.
+// A blank first item of a live watch must never erase an existing profile.
 //
 // There are two of it: `live.ts` (the plugin, through the node's library)
 // and the tests' own (test/fake-plugin.ts).
 import type { ClientPluginState } from "@psibase/common-lib";
+import type { LocalSettings } from "./settings";
+import type { Cards } from "./private-card";
 
 /**
  * One answer of a watch. `data`: what it selects, as it is now. `error`: it could not be said, in words for a
  * person (what was shown before stays). `pending`: it includes what the network has not yet said. `followed`:
  * changes made elsewhere arrive by themselves; false: the page says "Not live".
  */
+export type PublishedKeys = { rows: { app: string; kind: number }[]; more: boolean };
 export type Live<T> = { pending: boolean; followed: boolean; data?: T; error?: string };
 /** Stops a watch: nothing more is handed over. */
 export type Stop = () => void;
@@ -65,7 +69,7 @@ export type Status = {
     waiting: number;
 };
 
-/** A request of another app that waits for the user. `what`: "pick", "resolve" or "add" (then `text` is the account, a line break, the nickname offered, a line break, the way back). */
+/** A request of another app that waits for the user. `what`: "pick", "resolve", "trust", "field", "details" or "add" (then `text` is the account, a line break, the nickname offered, a line break, the way back). */
 export type Asking = { id: string; app: string; origin: string; what: string; text: string; asked_at: number | string };
 
 /** An app the user let ask which account a name stands for. */
@@ -96,7 +100,7 @@ export type Methods = {
     /** The welcome's question to the invite app: whether that invite made the account that is signed in. */
     made_by_invite: { args: { id: number }; result: boolean };
     revoke: { args: { app: string }; result: null };
-    /** The user's answer to an app that wants to look up names (`what: "resolve"`): allowed from now on, or not now. */
+    /** The user's answer to an app that wants to look up names or verify membership: allowed from now on, or not now. */
     answer_request: { args: { id: string; allow: boolean }; result: null };
     /** The user's answer to an app's `pick` (`what: "pick"`): the account of the contact chosen; "": nobody. */
     choose: { args: { id: string; account: string }; result: null };
@@ -105,6 +109,12 @@ export type Methods = {
 };
 
 export interface ContactsPlugin {
+    watchKeys?(onItem: (item: Live<PublishedKeys>) => void): Stop;
+    readonly profile?: import("./profile").ProfileEditor;
+    /** Optional app-owned settings, separate from Contacts' own fields. */
+    readonly settings?: LocalSettings;
+    /** Device-only address details, independent of public Profiles and app settings. */
+    readonly cards?: Cards;
     call<K extends keyof Methods>(
         method: K,
         args: Methods[K]["args"],

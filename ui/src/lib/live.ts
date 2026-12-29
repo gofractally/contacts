@@ -11,6 +11,11 @@
 import { type ClientPlugin, type ClientPluginState, clientPlugin } from "@psibase/common-lib";
 
 import { type PqlArtifact, PqlPrepared, loadPrepared } from "../../psio/pql-prepared.js";
+import { localSettings, type PanelMethods } from "./settings";
+import { profileEditor, type ProfileMethods } from "./profile";
+import { privateCards, type CardMethods } from "./private-card";
+import publishedQuery from "../generated/published";
+import type { PublishedKeys } from "./plugin";
 import contactQuery from "../generated/contact";
 import listQuery from "../generated/list";
 import permissionsQuery from "../generated/permissions";
@@ -49,19 +54,26 @@ const contactOf = (row: ContactData): Contact => ({
     bio: row.bio,
 });
 
-export const livePlugin = (made: ClientPlugin<Methods, Record<string, never>> = clientPlugin<Methods, Record<string, never>>()): ContactsPlugin => {
+export const livePlugin = (made: ClientPlugin<Methods & PanelMethods & CardMethods & ProfileMethods, Record<string, never>> = clientPlugin<Methods & PanelMethods & CardMethods & ProfileMethods, Record<string, never>>()): ContactsPlugin => {
     /**
      * Keeps one prepared query open for as long as somebody is signed in. `pick` takes what the page shows out of
      * the answer's data; undefined: the answer does not have it (the first field error is the reason).
      */
-    const watch = <Variables extends object, Data, T>(artifact: PqlArtifact, values: Variables, pick: (data: Data) => T | undefined, onItem: (item: Live<T>) => void): Stop => {
+    const watch = <Variables extends object, Data, T>(artifact: PqlArtifact, values: Variables, pick: (data: Data) => T | undefined, onItem: (item: Live<T>) => void, prefix?: Uint8Array): Stop => {
         const prepared = loadPrepared<Variables, Data>(artifact);
         let stop: (() => void) | undefined;
         let user: string | undefined;
         const open = () => {
             stop?.();
+            const request = prepared.request(values);
+            let bytes = request;
+            if (prefix) {
+                bytes = new Uint8Array(prefix.length + request.length);
+                bytes.set(prefix);
+                bytes.set(request, prefix.length);
+            }
             stop = made.live(
-                prepared.request(values),
+                bytes,
                 (item) => {
                     let answer;
                     try {
@@ -102,6 +114,12 @@ export const livePlugin = (made: ClientPlugin<Methods, Record<string, never>> = 
     };
 
     return {
+        watchKeys: onItem => watch<{}, { publishedKeys?: PublishedKeys }, PublishedKeys>(
+            publishedQuery, {}, data => data.publishedKeys ?? undefined, onItem, new TextEncoder().encode("CK01"),
+        ),
+        profile: profileEditor(made),
+        settings: localSettings(made),
+        cards: privateCards(made),
         call: (method, args) => made.call(method, args),
         state: () => made.state(),
         onState: (handler) => made.onState(handler),

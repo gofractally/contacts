@@ -1,5 +1,5 @@
 // WHAT ANOTHER APP ASKED CONTACTS, in the words the approval page says
-// (approve.ts). There are three kinds (the client plugin's `what`), and the
+// (approve.ts). There are several kinds (the client plugin's `what`), and the
 // page answers EVERY ONE IN PLACE: no kind ends on a sentence with nothing
 // to press.
 //   - "add" (`suggest`): "the user might want this account in their
@@ -12,10 +12,29 @@
 // Nothing here asks anything.
 import { accountNamePattern } from "../../shared/lib/account-form.ts";
 import type { Asking } from "./plugin";
+import type { Part } from "./private-card";
 
 export type Suggestion = { account: string; nickname: string };
 
 const ACCOUNT = accountNamePattern;
+
+export const fieldName = (key: string) => {
+    switch (key) {
+        case "nickname": return "nickname";
+        case "note": return "private note";
+        case "added_at": return "date added";
+        default: return "";
+    }
+};
+
+export function detailsOf(asking: Pick<Asking,"what" | "text"> | null) {
+    if (asking?.what !== "details") return;
+    const [keys, purpose, ...extra] = asking.text.split("\n");
+    const parts = keys.split(",");
+    if (!purpose?.trim() || extra.length || new Set(parts).size !== parts.length ||
+        parts.some(part => !["name", "phone", "email", "address"].includes(part))) return;
+    return {parts: parts as Part[], purpose};
+}
 
 /** The account and the nickname offered; undefined: the request is not a suggestion of an account. */
 export const suggestionOf = (asking: Pick<Asking, "what" | "text"> | null | undefined): Suggestion | undefined => {
@@ -24,8 +43,8 @@ export const suggestionOf = (asking: Pick<Asking, "what" | "text"> | null | unde
     return ACCOUNT.test(account) ? { account, nickname } : undefined;
 };
 
-/** The three kinds of request (the client plugin's `what`): every one has an answer on the approval page. */
-export const KINDS = ["add", "resolve", "pick"] as const;
+/** The kinds of request (the client plugin's `what`): every one has an answer on the approval page. */
+export const KINDS = ["add", "resolve", "pick", "trust", "field", "details"] as const;
 
 export type Words = {
     title: string;
@@ -37,7 +56,7 @@ export type Words = {
      * (`answer_request`), "pick" one contact or nobody (`choose`: the page lists the contacts, each a button);
      * "none": there is nothing to answer here (nobody signed in, another account, no request).
      */
-    answer: "add" | "resolve" | "pick" | "none";
+    answer: "add" | "resolve" | "pick" | "trust" | "field" | "details" | "none";
     /** The nickname can be typed. */
     naming: boolean;
     /** The main button's word; "": there is none. */
@@ -58,6 +77,42 @@ export const wordsFor = (asking: Pick<Asking, "what" | "text" | "app"> | null | 
     if (forUser && forUser !== user) return { title: "Contacts", about: `This question is for @${forUser}. You are signed in as @${user}.`, ...none };
     if (!asking) return { title: "Nothing waits here", about: "It was answered already, or taken back.", ...none };
     const { app } = asking;
+    if (asking.what === "trust" && ACCOUNT.test(app))
+        return {
+            title: `Let ${app} check whether an account is in your contacts?`,
+            about: `${app} may ask about individual accounts. It receives only yes or no.`,
+            more: "It can repeat these checks. Your list, nicknames, notes and private details stay in Contacts. Revoke this permission on this device in Contacts under App permissions.",
+            answer: "trust",
+            naming: false,
+            add: "Allow membership checks",
+            skip: "Not now",
+        };
+    if (asking.what === "details") {
+        const request = detailsOf(asking);
+        if (!request) return {title: "Invalid details request", about: "Nothing was shared.", ...none};
+        return {
+            title: `Share details with ${app}?`,
+            about: `${app} asks for these details from My card.`,
+            more: "Only the values shown go to this app, once. It can keep a copy. It must ask again for any updates.",
+            answer: "details", naming: false, add: "Share these details once", skip: "Don’t share",
+        };
+    }
+    if (asking.what === "field") {
+        const [account, field, ...rest] = asking.text.split("\n");
+        const label = fieldName(field);
+        if (!ACCOUNT.test(account) || !label || rest.length) {
+            return { title: "Invalid contact request", about: "No field was shared.", ...none };
+        }
+        return {
+            title: `Let ${app} read the ${label} for @${account}?`,
+            about: `${app} will be able to read this one field for @${account} on this device, including future edits.`,
+            more: "All other fields stay private. Revoke this grant in Contacts under App permissions.",
+            answer: "field",
+            naming: false,
+            add: "Allow this field only",
+            skip: "Not now",
+        };
+    }
     if (asking.what === "resolve") {
         // What the plugin does (client-plugin `resolve`, `answer_request`): once allowed, each name the app asks about
         // is answered with ONE account (a contact of that account name, else the contact with that nickname, else the
@@ -69,7 +124,7 @@ export const wordsFor = (asking: Pick<Asking, "what" | "text" | "app"> | null | 
             title: `Let the ${app} app look up names in your contacts?`,
             about: `${first ? `It asks who “${first}” is. ` : ""}Allowed, it is told which account a name stands for: a nickname you gave a contact, or an account's own name. It never gets your list.`,
             more:
-                `It may ask about any name, as often as it likes. It stays allowed on this device until you take it back in Contacts, under “Apps that may look up names”. ` +
+                `It may ask about any name, as often as it likes. It stays allowed on this device until you take it back in Contacts, under “App permissions”. ` +
                 `Not now keeps nothing: it may ask you again another time.`,
             answer: "resolve",
             naming: false,

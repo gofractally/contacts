@@ -1,7 +1,7 @@
-# Native client tests only. PsiDE builds these units through pside.json.
+# Native client tests only. PsiDE builds these units through app.toml.
 [workspace]
 resolver = "2"
-members = ["profiles-client-api", "contacts-client-api", "contacts-client-plugin", "contacts-cli-view", "profiles-core", "profiles-client-plugin"]
+members = ["contacts-client-api", "contacts-client-plugin", "contacts-cli-view", "profiles-core"]
 
 [workspace.package]
 version = "0.29.0"
@@ -10,6 +10,8 @@ rust-version = "1.64"
 publish = false
 
 [workspace.dependencies]
+event-wire = { path = "../../psibase/packages/user/EventWire" }
+psibase_names = { path = "../../psibase/rust/psibase_names" }
 # The pinned Psibase SDK checkout is a sibling of the Contacts repository.
 psio = { path = "../../psibase/external/psio/rust/psio" }
 psibase = { path = "../../psibase/rust/psibase", version = "0.29.0" }

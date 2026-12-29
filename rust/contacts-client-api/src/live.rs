@@ -28,14 +28,11 @@
 //! them is made by this plugin and said to every open query as it is
 //! written.
 //!
-//! WHAT AN ACCOUNT SAYS OF ITSELF (`displayName`, `bio`, `picture`) is
-//! Profiles' to say: the plugin keeps ONE LIVE QUERY OPEN ON PROFILES'
-//! PLUGIN for the accounts its open queries show, and an answer of it is
-//! the next answer here. So an item's `block` and `pending` are Profiles'
-//! for what the answer shows of it (0 and false where it shows nothing of
-//! Profiles), and `followed` is false only while what is shown of Profiles
-//! is not kept current there. The list never waits for Profiles: it is
-//! answered at once, and again when Profiles has answered.
+//! Public names, biographies and picture paths come from the Contacts
+//! service. The plugin answers immediately using local data, batches
+//! requests for visible accounts and sends another answer as public
+//! information arrives. The open views share one service subscription.
+//! Local rows are independent of the last public block and any failures.
 
 use psio::{GraphqlObject, PsszPack, PsszUnpack, ToPsszSchema};
 
@@ -69,14 +66,11 @@ pub struct Contact {
     pub note: String,
     /// When it was added, in seconds since 1970.
     pub added_at: u64,
-    /// The name the account shows, from Profiles; empty if it is not
-    /// known (not shown, not allowed, or the account gave none).
+    /// The public display name. Empty when hidden, absent or still loading.
     pub display_name: String,
-    /// The few words the account wrote about itself, from Profiles; empty
-    /// if not known.
+    /// The public biography. Empty when hidden, absent or still loading.
     pub bio: String,
-    /// The path of the account's picture on the Profiles app's site
-    /// (`/avatar/<account>`); empty if not known.
+    /// The public photo path on the Contacts site. Local overrides are private.
     pub picture: String,
     /// The block in which the picture was last seen to change; 0 if it has
     /// not changed since it was first read. The picture's path stays the
@@ -105,11 +99,9 @@ pub struct ContactPage {
 pub struct Status {
     /// How many contacts there are.
     pub contacts: u32,
-    /// Whether the user has what accounts say of themselves (from
-    /// Profiles) shown beside their contacts.
+    /// Whether to show other accounts' public details in the contact list.
     pub profiles_on: bool,
-    /// It is to be shown, and Profiles does not let Contacts read it: the
-    /// user has not decided there, or said no.
+    /// Public details are enabled but the Contacts service could not supply them.
     pub profiles_refused: bool,
     /// How many requests of other apps wait for the user's decision.
     pub waiting: u32,

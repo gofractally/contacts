@@ -8,6 +8,7 @@ if (!sdk) throw Error("Supply the directory containing PsiDE's sdk folder");
 const pql = resolve(sdk, "sdk/pql");
 const { loadSchema, prepareArtifact } = await import(pathToFileURL(join(pql, "pql-prepare.js")));
 const schema = loadSchema(new Uint8Array(await readFile(join(root, "rust/contacts-client-api/schema.bin"))));
+const keys = loadSchema(new Uint8Array(await readFile(join(root,"rust/contacts-key-schema/schema.bin"))));
 const queries = join(root,"ui/src/queries");
 const generated = join(root,"ui/src/generated");
 const runtime = join(root,"ui/psio");
@@ -21,7 +22,7 @@ if (!verify) await Promise.all([generated, runtime].map(dir=>mkdir(dir,{recursiv
 const names = (await readdir(queries)).filter(name => name.endsWith(".graphql")).sort();
 for (const name of names) {
     const text = await readFile(join(queries,name), "utf8");
-    const artifact = prepareArtifact(schema, text);
+    const artifact = prepareArtifact(name === "published.graphql" ? keys : schema, text);
     await output(join(generated,name.replace(/\.graphql$/, ".ts")), "export default " + JSON.stringify(artifact) + ";\n");
 }
 const modules = ["pql-errors","pql-prepared","pql-wire","pssz-core","pssz-json","pssz-key","pssz-transcode","pssz-view","pssz","time"];

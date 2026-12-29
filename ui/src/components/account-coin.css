@@ -1,0 +1,31 @@
+.coin-wrap {display:inline-grid;flex:none;perspective:550px;vertical-align:middle;border-radius:50%;}
+.coin-spin,.coin-front,.coin-back {display:grid;grid-area:1/1;place-items:center;width:100%;height:100%;}
+.coin-spin {transform-style:preserve-3d;transition:transform .42s cubic-bezier(.22,.61,.36,1);}
+.coin-spin[data-flip=true],.coin-back {transform:rotateY(180deg);}
+.coin-front,.coin-back {-webkit-backface-visibility:hidden;backface-visibility:hidden;}
+.coin-spin .person-face {margin:0;}
+.coin-button {cursor:pointer;border-radius:50%;}
+.coin-control {display:flex;flex-direction:column;align-items:center;gap:.22rem;margin-bottom:.45rem;}
+.coin-control button {line-height:1.2;}
+.coin-control .public-photo-link {color:var(--blue);padding:.2rem .55rem;font-size:.92rem;}
+.coin-control .coin-label,.coin-control small {font-size:.8rem;color:var(--sub);line-height:1.6;}
+.coin-control button:focus-visible,.photo-preference:focus-visible {outline:3px solid var(--blue);outline-offset:3px;}
+.group-list .photo-preference {display:flex;gap:14px;width:100%;align-items:center;justify-content:space-between;
+    border-top:1px solid var(--line);text-align:left;color:var(--ink);padding:12px 16px;line-height:1.4;}
+.photo-preference small {display:block;font-size:.85rem;color:var(--sub);max-width:38ch;}
+.coin-toggle {width:46px;height:28px;flex:none;border-radius:99px;background:#87878c75;padding:2px;}
+.coin-toggle::before {content:"";display:block;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0003;transition:transform .2s;}
+[aria-checked=true] .coin-toggle {background:#248644;}
+[aria-checked=true] .coin-toggle::before {transform:translateX(18px);}
+.coin-copy {display:grid;justify-items:center;gap:.35rem;max-width:23rem;margin:.55rem auto;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:1rem;}
+.coin-copy button {color:var(--blue);padding:.8rem;}
+.coin-copy button + button {font-weight:600;}
+.profile-provider {padding:.85rem 1rem;border-top:1px solid var(--line);}
+.profile-provider summary {cursor:pointer;color:var(--blue);}
+.profile-provider label {padding-left:0;}
+.profile-provider small {color:var(--sub);}
+@media (prefers-reduced-motion:reduce) { .coin-spin,.coin-toggle::before {transition:none;} }
+
+.photo-pair {display:flex;gap:1.5rem;justify-content:center;}
+.photo-pair .person-face {margin:.35rem auto;}
+.photo-pair small {display:block;}

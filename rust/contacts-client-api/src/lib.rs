@@ -54,7 +54,13 @@
 use psibase_client_plugin::interface;
 use psio::{JsonText, PsszPack, PsszUnpack, ToPsszSchema};
 
+pub mod cards;
+pub mod directory;
+pub use directory::{ChangedKeys, Entry, KeyOf};
+use cards::SharedDetails;
+pub mod contact_settings;
 pub mod live;
+use contact_settings::{Edit, Schema, Snapshot};
 
 pub const SERVICE: &str = "contacts";
 
@@ -72,6 +78,15 @@ pub mod what {
     pub const PICK: &str = "pick";
     /// The app may ask which account a name stands for, from now on.
     pub const RESOLVE: &str = "resolve";
+    /// A separate grant per caller for exact-account membership checks.
+    pub const TRUST: &str = "trust";
+    /// A provider may annotate opened cards using their account ID only.
+    pub const ANNOTATE: &str = "annotate";
+    pub const ANNOTATE_BLOCKS: &str = "annotate-blocks";
+    /// One field of one named contact, granted to one direct application.
+    pub const FIELD: &str = "field";
+    /// Release specific fields of My card just once to the requesting app.
+    pub const DETAILS: &str = "details";
     /// The app suggests an account for the list; the user adds it, or not.
     /// The request's `text` is the account, a line break, and the nickname
     /// the app offered (which may be empty).
@@ -112,14 +127,12 @@ pub struct Contact {
     pub note: String,
     /// When it was added: seconds since 1970.
     pub added_at: u64,
-    /// What the account says of itself, from Profiles, where the user
-    /// lets Contacts read it; empty: not known (not read, not allowed, or
-    /// the account gave none).
+    /// The public name held by Contacts, empty if unknown or hidden.
     pub display_name: String,
-    /// Where its picture is served (a path of the profiles app's site);
+    /// Where its picture is served (a path on the Contacts site);
     /// empty: not known.
     pub avatar: String,
-    /// The few words the account says about itself, from Profiles; empty:
+    /// The public bio published through Contacts, empty if
     /// not known, or it gave none.
     pub bio: String,
 }
@@ -167,6 +180,98 @@ pub struct Imported {
 interface! {
     pub trait Api = "contacts" {
         fn login(user: String, service: String, chain: String);
+
+        /// What the directory says of each of up to [`directory::MAX_ACCOUNTS`]
+        /// names, in the order asked. For ANY app's plugin, as the
+        /// signed-in account; nobody signed in: an error of the kind
+        /// `not-signed-in`. Asks nobody anything.
+        fn roots_of(accounts: Vec<String>) -> Vec<Entry>;
+
+        /// The user's signing key for this application, derived from the
+        /// public directory. Returns (0, []) if no root has been published.
+        fn signing_key(account: String, app: String) -> (u32, Vec<u8>);
+
+        /// Authenticate a Vault statement for any caller. No sign-in or
+        /// access to private keys is needed. 0 invalid, 1 current at the
+        /// latest known directory snapshot, 2 historical. While offline
+        /// a signed-in session cannot observe a new rotation.
+        fn verify_app(account: u64, app: u64, version: u32, context: Vec<u8>, digest: [u8; 32], signature: Vec<u8>) -> u8;
+
+        /// WHAT TO SEAL TO for `account` in `app`: the one way a plugin
+        /// learns an account's key. THE APP'S PUBLISHED ROW where the
+        /// account has one; otherwise the app's child of the account's
+        /// published first-contact key, which needs nobody online and no
+        /// row of the app's. The device remembers the published keys it
+        /// used (the account's, the app's); one that differs is answered
+        /// [`key_state::CHANGED`] with no key. For ANY app's plugin, as
+        /// the signed-in account; asks nobody anything.
+        fn key_of(account: String, app: String) -> KeyOf;
+
+        /// THE ASK'S TWO VALUES, HANDED OVER BY THE APP THAT CARRIES THEM
+        /// (`app` must be the app whose plugin calls). Both are optional
+        /// and neither is the app's to read or make.
+        ///
+        /// `answer`: what came beside a message FROM `account`, where it
+        /// had one. Opened by this device's vault under `account`'s
+        /// published key; the key it says is used from then on where the
+        /// app has no published row ([`key_of`]'s third branch), and
+        /// ANOTHER KEY THAN THE ONE IN USE IS SHOWN IN THE ACCOUNT'S
+        /// PANEL, NOT ADOPTED. An answer that is not one, was not asked
+        /// for, or does not open is dropped in silence.
+        ///
+        /// `ask`: the ask that came in a message from `account`, handed
+        /// over WHEN THE PERSON IS SENDING a message to `account` in the
+        /// app. Answered: the bytes to put in THAT message (this
+        /// account's vault's answer). `None`: there is nothing to put
+        /// (no ask; the user removed their key in the app and holds it;
+        /// the vault is locked; asked too often; or this is not a call a
+        /// page of the app began). The sender then stays on the
+        /// first-contact child, which always works.
+        fn key_reply(account: String, app: String, ask: Option<Vec<u8>>, answer: Option<Vec<u8>>) -> Option<Vec<u8>>;
+
+        /// THE PERSON IS SHOWN that `account`'s published key changed (its
+        /// own, or its key in `app`: the client's own question, with both
+        /// fingerprints) and chooses.
+        /// True: they said to use the new key, and it is the one
+        /// remembered from now on. False: they did not, or nothing had
+        /// changed. A client that cannot ask answers its own refusal, and
+        /// nothing is adopted: no plugin can adopt a key by itself.
+        fn review_key(account: String, app: String) -> bool;
+
+        /// FOR THE ACCOUNT'S OWN PANEL (the dock, as this directory's
+        /// view) AND NOBODY ELSE: the accounts whose published key is no
+        /// longer the one this device used, each with both fingerprints.
+        /// Listed from the keys `key_of` found changed (a table of its
+        /// own, so that however many keys the device remembers, none
+        /// that changed is left out); reads the chain once for each, at
+        /// most [`MAX_REVIEWED`], and says whether there are more; and
+        /// which apps are past what one app makes the device remember.
+        /// Sends nothing.
+        fn changed_keys() -> ChangedKeys;
+
+        /// THE PERSON'S PRESS in that panel on one of them: the key the
+        /// chain holds now is the one remembered, IF it is still the one
+        /// whose fingerprint (`now`) they were shown. From the directory's
+        /// own view only: no app's plugin can adopt a key.
+        fn adopt_key(account: String, app: String, now: String) -> bool;
+
+        /// THE PERSON'S OTHER PRESS there, on an account's own ANSWER
+        /// that differs ([`Changed::answer`]): NOT ADOPTED, and no longer
+        /// listed. The key in use stays in use (`key_of` answers it
+        /// again), and the same differing key from that account for that
+        /// app is not listed again. True: the answer whose fingerprint
+        /// (`now`) they were shown was dismissed. A key the CHAIN holds
+        /// that changed cannot be dismissed. From the directory's own
+        /// view only.
+        fn dismiss_key(account: String, app: String, now: String) -> bool;
+
+        /// THE PERSON'S PRESS that makes the view ask again: what the
+        /// open live queries select is read once, now (the directory's
+        /// word on each key that changed, and the account's published
+        /// keys), and they are answered again where it differs. With no
+        /// live query open nothing is read. From the directory's own
+        /// view only.
+        fn refresh();
         /// Whether the gift invite `id` made THE SIGNED-IN ACCOUNT, as the
         /// invite app's plugin says it (`made_me`: asked of the invite
         /// service with the account's own session, which is answered about
@@ -197,6 +302,15 @@ interface! {
         /// user pressed something that says so. The app learns nothing
         /// but its own permission.
         fn resolve_allowed() -> bool;
+        /// Request a revocable permission from the caller's own app.
+        fn request_trust() -> bool;
+        /// Whether the viewer granted this caller membership checks. Never prompts.
+        fn trust_allowed() -> bool;
+        /// Check one exact account using the calling plugin's own grant. Never prompts.
+        fn is_contact(account: String) -> bool;
+        /// Only a host-authorized policy provider may check blocks. No enumeration.
+        fn has_blocks() -> bool;
+        fn is_blocked(account:String)->bool;
         /// "The user might want `account` in their contacts, perhaps
         /// called `nickname`." From another app's plugin only. The user
         /// decides in the Contacts app's own view, where they can change
@@ -216,6 +330,51 @@ interface! {
         /// once; the next whenever what the query selects changed. For
         /// this app's own view, nobody else.
         fn live(query: Vec<u8>) -> psibase_client_plugin::live::Live;
+        /// Begin editing the signed-in user's public profile from My card.
+        /// The PSSZ payload is (display_name, bio, picture_path, edit_token, provider).
+        /// Only the Contacts view may open the signed-in account’s public editor.
+        /// Request contains the PSSZ account String to keep the entire browser call binary.
+        fn edit_my_profile(request: Vec<u8>) -> Vec<u8>;
+        /// Ask the host to pick one JPEG for this user's public profile draft.
+        /// Returns raw bytes or an empty vector on cancel. Never publishes.
+        fn choose_my_photo(account: String) -> Vec<u8>;
+        /// Publish the selected public fields as a single Contacts transaction.
+        /// Picture 0 keeps the photo, 1 replaces it with a JPEG, 2 removes it.
+        /// Supply no bytes for 0 or 2 and no words when change_words is false.
+        /// A provider is updated only if change_provider is true. Empty clears it.
+        /// Returns the transaction ID. Private fields never leave the device.
+        fn save_my_profile(account: String, change_words: bool, display_name: String, bio: String, picture: u8, image: Vec<u8>, token: String, change_provider: bool, provider: String) -> String;
+        /// Available local sections, without disclosing the selected account.
+        fn app_providers() -> Vec<String>;
+        /// Only the host can signal a change in the current user's installed apps.
+        fn app_inventory_changed(user: String) -> ();
+        /// Own view only. Check a per-app grant without contacting the provider.
+        fn annotation_access(app: String) -> bool;
+        /// Allow an app to see opened account IDs and supply its own controls.
+        fn set_annotation_access(app: String, allow: bool) -> bool;
+        /// PSSZ (app, allow), or (app, true, true) for consent including block checks.
+        fn card_access(request: Vec<u8>) -> Vec<u8>;
+        /// Read a provider's declarative controls without any contact details.
+        fn app_schema(app: String) -> Schema;
+        /// Send one conditional local edit to the owning client plugin.
+        fn set_app_setting(app: String, edit: Edit) -> Snapshot;
+        /// PSSZ transfer of local controls between the web view and this plugin.
+        fn app_panel(request:Vec<u8>) -> Vec<u8>;
+        /// Contacts own view only. Use cards::PrivateRequest and PrivateReply for details.
+        /// For local photos, prefix CP01 to the PSSZ tuple (account, revision, operation, JPEG).
+        /// Operations 0, 1 and 2 read, replace and clear. The reply is (revision, JPEG).
+        /// The CP01 LiveQuery takes a bare account string and returns the same tuple.
+        /// An empty account selects the device preference. Operation 0 reads,
+        /// 3 prefers robots over public photos, and 4 restores the default.
+        /// The reply then has a revision of 1 for robots, 0 otherwise, and no JPEG.
+        fn private_cards(request:Vec<u8>) -> Vec<u8>;
+        /// Direct caller only. Fields are name, phone, email, address.
+        /// When the host presents Contacts, retry the same request after approval.
+        fn request_details(fields:Vec<String>,purpose:String) -> SharedDetails;
+        /// Direct applications must request access to one named field first.
+        fn read_contact_field(account:String, field:String) -> Option<String>;
+        /// Non-interactive check of a precise, revocable Contacts grant.
+        fn contact_field_allowed(account:String,field:String) -> bool;
         // (dock only, goes when the dock's carrier has live)
         /// One contact, by its account; none if it is not in the list.
         fn contact(account: String) -> Option<Contact>;
@@ -232,15 +391,15 @@ interface! {
         /// the text says.
         fn import_list(text: String, replace: bool) -> Imported;
         /// Whether names and pictures are shown beside the contacts.
-        /// Turning it on asks Profiles, which asks the user (in Profiles)
-        /// whether Contacts may read them: until they decided there this
-        /// fails with the kind `needs-user`, and `declined` if they said
-        /// no. What is shown then is the live query's to say (`status`).
+        /// Other accounts’ public details come from Contacts itself. My card
+        /// remains available when public details on other cards are hidden.
         fn show_profiles(on: bool);
+        /// An event stream for public profile readers. Contains no address book data.
+        fn public_card_events() -> psibase_client_plugin::host::Update;
 
         /// Takes an app's permission back: it is asked about again.
         fn revoke(app: String);
-        /// The user's answer to a `what::RESOLVE` request.
+        /// The user's answer to a `what::RESOLVE` or `what::TRUST` request.
         fn answer_request(id: String, allow: bool);
         /// The user's answer to a `what::PICK` request: the account of
         /// the contact they chose; empty: none.

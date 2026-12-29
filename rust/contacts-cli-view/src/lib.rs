@@ -13,7 +13,11 @@
 //! that answers nothing to draw: what became of it comes as the next
 //! answer of a query. The view reads nothing again itself.
 
+mod blocked;
+mod cards;
+mod public_profile;
 pub mod queries;
+mod settings;
 
 use api::live::{Asking, Contact, Granted, Status};
 use contacts_client_api::{self as api, what};
@@ -51,9 +55,15 @@ enum Mode {
     Find,
     /// Typing the path of a file to bring in; `replace`: contacts that are
     /// in the list already are changed to what the file says.
-    Import { path: String, replace: bool },
+    Import {
+        path: String,
+        replace: bool,
+    },
     /// The list as a text, and how far it is scrolled.
-    Export { text: String, top: usize },
+    Export {
+        text: String,
+        top: usize,
+    },
     /// Another app asks for one contact: the user chooses it in the list.
     Pick(Asking),
     /// Another app asks to look up names: allow or decline.
@@ -62,6 +72,11 @@ enum Mode {
     Suggest(Asking),
     /// The apps that may look up names, and which is selected.
     Apps(usize),
+    Settings,
+    MyCard,
+    PublicProfile,
+    PrivateCard,
+    Blocked,
 }
 
 /// The account and the nickname offered of a `what::ADD` request.
@@ -84,6 +99,15 @@ struct Book {
     /// How many contacts come before the window that is watched.
     skip: u32,
     selected: usize,
+    page_count: u32,
+    settings: Option<settings::Panel>,
+    settings_epoch: u64,
+    card: Option<cards::Panel>,
+    card_epoch: u64,
+    blocked: Option<blocked::Panel>,
+    public: Option<public_profile::Panel>,
+    me: Option<Contact>,
+    me_watch: Option<live::Watch>,
     /// The beginning of a nickname the list is narrowed to, if any.
     finding: Option<String>,
     status: Option<Status>,
@@ -119,7 +143,7 @@ fn plugin() -> api::api::Proxy<Remote> {
     api::api::Proxy(Remote::to(host::service()))
 }
 
-const HINT: &str = "a add   e change   d remove   / find   i bring in a list   x show as text   p names from Profiles   g apps   Esc leave";
+const HINT: &str = "m My card   b blocked   v private details   s app settings   a add   e change   d remove   / find   i bring in a list   x show as text   p names from Profiles   g apps   Esc leave";
 const FORM_HINT: &str = "Tab the next field   Enter save   Esc cancel";
 const REMOVE_HINT: &str = "y remove   n keep";
 const FIND_HINT: &str = "type the beginning of a nickname   Enter keep it   Esc show everybody";
@@ -142,12 +166,35 @@ fn hint_of(mode: &Mode) -> &'static str {
         Mode::Allow(_) => ALLOW_HINT,
         Mode::Suggest(_) => SUGGEST_HINT,
         Mode::Apps(_) => APPS_HINT,
+        Mode::MyCard => "v private details   p edit public profile   s app settings   Esc back",
+        Mode::PublicProfile => public_profile::HINT,
+        Mode::PrivateCard => cards::HINT,
+        Mode::Blocked => blocked::HINT,
+        Mode::Settings => settings::HINT,
     }
 }
 
 fn enter(mode: Mode) {
     term::client().hint(hint_of(&mode).to_string());
-    with(|b| b.mode = mode);
+    with(|b| {
+        if mode != Mode::Settings {
+            b.settings = None;
+        }
+        if mode != Mode::Blocked {
+            b.blocked = None;
+        }
+        if mode != Mode::PrivateCard {
+            b.card = None;
+        }
+        if mode != Mode::PublicProfile {
+            b.public = None;
+        }
+        if mode != Mode::MyCard {
+            b.me = None;
+            b.me_watch = None;
+        }
+        b.mode = mode;
+    });
 }
 
 fn when(seconds: u64) -> String {
@@ -233,7 +280,7 @@ fn list_lines(b: &Book, lines: &mut Vec<Line<'static>>, hits: &mut Vec<(usize, S
             style,
         ));
     }
-    match (b.from > 0, b.from + (b.rows.len() as u32) < b.total) {
+    match (b.from > 0, b.from + b.page_count < b.total) {
         (false, true) => lines.push(Line::styled("  PageDown shows more.", dim)),
         (true, true) => lines.push(Line::styled(
             "  PageDown shows more, PageUp the ones before.",
@@ -261,6 +308,50 @@ fn redraw() {
             let mut hits: Vec<(usize, String)> = Vec::new();
             let mut cursor = None;
             match &b.mode {
+                Mode::Blocked => {
+                    if let Some(panel) = &b.blocked {
+                        panel.draw(area, &mut lines, &mut cursor, &mut hits);
+                    }
+                }
+                Mode::PrivateCard => {
+                    if let Some(panel) = &mut b.card {
+                        panel.draw(area, &mut lines, &mut cursor, &mut hits);
+                    }
+                }
+                Mode::Settings => {
+                    if let Some(panel) = &mut b.settings {panel.draw(area,&mut lines,&mut cursor);}
+                }
+                Mode::PublicProfile => {
+                    if let Some(panel) = &b.public {
+                        panel.draw(area, &mut lines, &mut cursor, &mut hits);
+                    }
+                }
+                Mode::MyCard => {
+                    lines.push(Line::styled(format!("My card · @{}", host::user()), head));
+                    lines.push(Line::from(""));
+                    lines.push(Line::styled("  Public profile", bold));
+                    if let Some(c) = &b.me {
+                        lines.push(Line::from(format!("  Display name   {}", c.display_name)));
+                        lines.push(Line::from(format!("  Bio            {}", cut(&c.bio,(area.width as usize).saturating_sub(18)))));
+                        lines.push(Line::from(format!("  Picture        {}",if c.picture.is_empty(){"—"}else{"Available"})));
+                        if c.added_at>0 {
+                            lines.push(Line::styled("  Private details · this device", bold));
+                            lines.push(Line::from(format!("  Nickname       {}",c.nickname)));
+                            lines.push(Line::from(format!("  Note           {}",c.note)));
+                            lines.push(Line::styled("  e Edit private details    d Remove private details",dim));
+                        }
+                    }
+                    if b.me.as_ref().is_none_or(|c|c.display_name.is_empty()&&c.bio.is_empty()&&c.picture.is_empty()) {
+                        lines.push(Line::styled("  No public details available in Contacts.", dim));
+                    }
+                    lines.push(Line::from(""));
+                    hits.push((lines.len(), "v".into()));
+                    lines.push(Line::styled("  v   Private details and vCard",bold));
+                    hits.push((lines.len(), "p".into()));
+                    lines.push(Line::styled("  p   Edit public profile",bold));
+                    hits.push((lines.len(), "s".into()));
+                    lines.push(Line::styled("  s   App settings on this device",bold));
+                }
                 Mode::Export { text, top } => {
                     lines.push(Line::styled("Your contacts as a text", head));
                     lines.push(Line::styled("  Select it, copy it, and save it where you keep such things. On another device: Contacts, i.", dim));
@@ -281,6 +372,27 @@ fn redraw() {
                     hits.push((lines.len(), "d".to_string()));
                     lines.push(Line::styled("  d   Not now", bold));
                 }
+                Mode::Allow(ask) if ask.what == what::FIELD => {
+                    let (account,field)=ask.text.split_once('\n').unwrap_or_default();
+                    lines.push(Line::styled(format!("Let {} read the {} for @{}?",ask.app,field_label(field),account),head));
+                    lines.push(Line::from("  Only this field on this one contact, including future edits."));
+                    lines.push(Line::from("  Revoke access here at any time with g, then x."));
+                    lines.push(Line::from(""));
+                    hits.push((lines.len(),"a".into()));
+                    lines.push(Line::styled("  a   Allow this field only",bold));
+                    hits.push((lines.len(),"d".into()));
+                    lines.push(Line::styled("  d   Decline",bold));
+                }
+                Mode::Allow(ask) if ask.what == what::TRUST => {
+                    lines.push(Line::styled(format!("Allow {} to check contact membership?", ask.app), head));
+                    lines.push(Line::from("  The app can ask if individual accounts are in your contacts."));
+                    lines.push(Line::from("  Only yes or no. It may ask repeatedly. Nicknames, notes and your list stay here."));
+                    lines.push(Line::from("  Revoke it here at any time with g, then x."));
+                    hits.push((lines.len(), "a".to_string()));
+                    lines.push(Line::styled("  a   Allow membership checks", bold));
+                    hits.push((lines.len(), "d".to_string()));
+                    lines.push(Line::styled("  d   Not now", bold));
+                }
                 Mode::Allow(ask) => {
                     let app = ask.app.clone();
                     lines.push(Line::styled(format!("{app} asks to look up names in your contacts"), head));
@@ -298,13 +410,14 @@ fn redraw() {
                     lines.push(Line::styled("  d   Decline", bold));
                 }
                 Mode::Apps(selected) => {
-                    lines.push(Line::styled("Apps that may look up names in your contacts", head));
+                    lines.push(Line::styled("App permissions", head));
                     if b.granted.is_empty() {
                         lines.push(Line::styled("  None. An app that wants to is asked about, once.", dim));
                     }
-                    for (i, granted) in b.granted.iter().enumerate() {
+                    let size=(area.height as usize).saturating_sub(4).max(1);
+                    for (i, granted) in b.granted.iter().enumerate().skip((*selected/size)*size).take(size) {
                         let mark = if i == *selected { "▸" } else { " " };
-                        lines.push(Line::styled(format!("{mark} {:<14} since {}", granted.app, when(granted.since)), if i == *selected { bold } else { Style::new() }));
+                        lines.push(Line::styled(format!("{mark} {:<14} since {}", grant_label(granted), when(granted.since)), if i == *selected { bold } else { Style::new() }));
                     }
                 }
                 mode => {
@@ -320,6 +433,18 @@ fn redraw() {
                                 None => String::new(),
                             };
                             lines.push(Line::styled(format!("Your contacts   {count}"), head));
+                            if *mode == Mode::List && !host::user().is_empty() {
+                                let mut text = String::new();
+                                for (key, title) in [("m", format!("My card · @{}",host::user())), ("b","Blocked".into()), ("v","Private details".into()), ("s","App settings".into())] {
+                                    let x = text.chars().count() as u16;
+                                    let label = format!("  {key} {title} ");
+                                    if x < area.width && area.height > 1 {
+                                        term::hit(Rect::new(area.x+x,area.y+1,(label.chars().count() as u16).min(area.width-x),1),key);
+                                    }
+                                    text.push_str(&label);
+                                }
+                                lines.push(Line::styled(text,bold));
+                            }
                             if let Some(prefix) = &b.finding {
                                 lines.push(Line::styled(format!("  Nicknames beginning with: {prefix}"), dim));
                                 if *mode == Mode::Find {
@@ -373,6 +498,9 @@ fn redraw() {
                                 for ask in waiting {
                                     hits.push((lines.len(), "r".to_string()));
                                     lines.push(Line::from(match ask.what.as_str() {
+                                        what::DETAILS => format!("  {} asks for private details once   (r review)", ask.app),
+                                        what::FIELD => format!("  {} requests a contact field   (r: decide)",ask.app),
+                                        what::TRUST => format!("  {} asks to check contact membership   (r: decide)", ask.app),
                                         what::PICK => format!("  {} asks you to choose a contact   (r: choose)", ask.app),
                                         what::ADD => format!("  {} suggests {} as a contact   (r: decide)", ask.app, suggested(ask).0),
                                         _ => format!("  {} asks to look up names in your contacts   (r: decide)", ask.app),
@@ -507,9 +635,11 @@ fn watch_list() {
                     if let Some(page) = data.contacts {
                         b.from = skip;
                         b.total = page.total;
+                        b.page_count = page.rows.len() as u32;
                         b.rows = page
                             .rows
                             .into_iter()
+                            .filter(|row| row.account != host::user())
                             .map(|row| Contact {
                                 account: row.account,
                                 nickname: row.nickname,
@@ -559,6 +689,9 @@ fn watch() {
                     })
                     .collect();
                 let presenting = with(|b| {
+                    if let Some(card) = &mut b.card {
+                        card.check_pending(&waiting);
+                    }
                     b.waiting = Some(waiting);
                     b.presenting.take()
                 });
@@ -572,6 +705,7 @@ fn watch() {
         live::watch(&app, permissions, |item| match read!(permissions, item) {
             Ok((_, data, _)) => {
                 with(|b| {
+                    let previous = std::mem::take(&mut b.granted);
                     b.granted = data
                         .permissions
                         .unwrap_or_default()
@@ -582,6 +716,9 @@ fn watch() {
                             since: row.since,
                         })
                         .collect();
+                    if let Some(panel) = &mut b.settings {
+                        panel.permissions_changed(&previous, &b.granted);
+                    }
                     if let Mode::Apps(selected) = &mut b.mode {
                         *selected = (*selected).min(b.granted.len().saturating_sub(1));
                     }
@@ -633,6 +770,10 @@ fn decide(asking: Asking) {
     if moved {
         watch_list();
     }
+    if asking.what == what::DETAILS {
+        cards::review(asking);
+        return;
+    }
     enter(match asking.what.as_str() {
         what::PICK => Mode::Pick(asking),
         what::ADD => Mode::Suggest(asking),
@@ -680,6 +821,72 @@ fn imported(result: api::Imported) -> (String, Vec<String>) {
     )
 }
 
+fn field_label(field: &str) -> &str {
+    match field {
+        "note" => "private note",
+        "nickname" => "nickname",
+        "added_at" => "date added",
+        _ => "contact field",
+    }
+}
+
+fn grant_label(g: &Granted) -> String {
+    if matches!(g.what.as_str(),what::ANNOTATE | what::ANNOTATE_BLOCKS) {
+        let app = g.app.strip_suffix("/annotate").unwrap_or(&g.app);
+        return format!("{app} · Card access");
+    }
+    if g.what == what::TRUST {
+        let app = g.app.strip_suffix("/trust").unwrap_or(&g.app);
+        return format!("{app} · Membership only");
+    }
+    if let [app, "field", account, field] = g.app.split('/').collect::<Vec<_>>().as_slice() {
+        return format!("{app} · @{account} · {}", field_label(field));
+    }
+    g.app.clone()
+}
+
+// Same prepared contact(account) query and result order as ui/src/generated/contact.ts.
+fn open_my_card() {
+    use psio::graphql::prepared::{self, Answer, Values};
+    let owner = host::user();
+    let mut values = Values::new(1);
+    values.value(&owner);
+    let Ok(args) = values.finish() else {
+        return;
+    };
+    let query = prepared::request(
+        0x99edeb268d363f64,
+        &[
+            112, 1, 0, 1, 11, 0, 0, 0, 1, 48, 8, 0, 0, 131, 0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6,
+            0, 7, 0, 1, 0, 0, 0,
+        ],
+        &args,
+    );
+    enter(Mode::MyCard);
+    let watch = live::watch(&host::service(), query, move |item| {
+        let result = item.ok().and_then(|live| {
+            match prepared::read::<(Option<Option<Contact>>,)>(&live.answer) {
+                Ok(Answer::Data {
+                    data: Some((Some(Some(c)),)),
+                    ..
+                }) if c.account == owner => Some(c),
+                _ => None,
+            }
+        });
+        with(|b| {
+            if b.mode == Mode::MyCard && owner == host::user() {
+                b.me = result;
+            }
+        });
+        redraw();
+    });
+    with(|b| {
+        b.message.clear();
+        b.report.clear();
+        b.me_watch = Some(watch);
+    });
+}
+
 pub struct View;
 
 impl ViewHandler for View {
@@ -719,7 +926,7 @@ impl ViewHandler for View {
                 }
                 "PageDown" => {
                     if let Some(next) = with(|b| {
-                        let next = b.from + b.rows.len() as u32;
+                        let next = b.from + b.page_count;
                         (next < b.total).then_some(next)
                     }) {
                         turn(next);
@@ -740,7 +947,43 @@ impl ViewHandler for View {
         }
         let selected = with(|b| b.rows.get(b.selected).cloned());
         match mode {
+            Mode::Blocked => blocked::key(&key).await,
+            Mode::PublicProfile => public_profile::key(&key).await,
+            Mode::PrivateCard => cards::key(&key).await,
+            Mode::Settings => settings::key(&key).await,
+            Mode::MyCard => match code {
+                "Esc" | "q" => enter(Mode::List),
+                "p" => public_profile::start().await,
+                "v" => cards::start(host::user(), true),
+                "s" => settings::start(host::user()).await,
+                "e" | "d" => {
+                    if let Some(c) = with(|b| b.me.clone()).filter(|c| c.added_at > 0) {
+                        if code == "d" {
+                            enter(Mode::Remove(c));
+                        } else {
+                            enter(Mode::Form {
+                                adding: false,
+                                fields: [c.account, c.nickname, c.note],
+                                focus: 1,
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            },
             Mode::List => match code {
+                "m" if !host::user().is_empty() => open_my_card(),
+                "b" if !host::user().is_empty() => blocked::start(selected.map(|c| c.account)),
+                "v" => {
+                    if let Some(c) = selected {
+                        cards::start(c.account, false);
+                    }
+                }
+                "s" => {
+                    if let Some(c) = selected {
+                        settings::start(c.account).await;
+                    }
+                }
                 "Esc" | "q" => {
                     if with(|b| b.finding.take().is_some()) {
                         turn(0);
@@ -1006,6 +1249,18 @@ impl ViewHandler for View {
                     enter(Mode::List);
                     let result = plugin().answer_request(asking.id.clone(), allow).await;
                     say(result.map(|_| match allow {
+                        true if asking.what == what::FIELD => {
+                            "Access to that one contact field was granted.".into()
+                        }
+                        false if asking.what == what::FIELD => {
+                            "Access to that contact field was declined.".into()
+                        }
+                        true if asking.what == what::TRUST => {
+                            format!("{} may check contact membership.", asking.app)
+                        }
+                        false if asking.what == what::TRUST => {
+                            format!("{} may not check contact membership.", asking.app)
+                        }
                         true => format!("{} may look up names in your contacts.", asking.app),
                         false => format!("{} may not look up names in your contacts.", asking.app),
                     }));
@@ -1019,8 +1274,22 @@ impl ViewHandler for View {
                 }),
                 "x" => {
                     if let Some(app) = with(|b| b.granted.get(selected).map(|g| g.app.clone())) {
-                        let result = plugin().revoke(app.clone()).await;
-                        say(result.map(|_| format!("{app} may no longer look up names: it is asked about again next time.")));
+                        let result = if let Some(name) = app.strip_suffix("/annotate") {
+                            plugin().set_annotation_access(name.into(), false).await.map(|_| ())
+                        } else {
+                            plugin().revoke(app.clone()).await
+                        };
+                        say(result.map(|_| {
+                            if let Some(name) = app.strip_suffix("/annotate") {
+                                format!("{name} can no longer access cards.")
+                            } else if app.contains("/field/") {
+                                "Contact field permission revoked.".to_string()
+                            } else if let Some(name) = app.strip_suffix("/trust") {
+                                format!("{name} may no longer check contact membership.")
+                            } else {
+                                format!("{app} may no longer look up names.")
+                            }
+                        }));
                         with(|b| b.mode = Mode::Apps(0));
                     }
                 }

@@ -1,0 +1,32 @@
+.profile-editor .card-toolbar button:disabled { opacity:.45; cursor:default; }
+.profile-editor .group-list { color:var(--ink); }
+.profile-editor .profile-access { display:grid; gap:.65rem; padding:1rem; }
+.profile-editor .profile-access p { color:var(--sub); }
+.profile-editor .profile-access .card-link { padding:0; min-height:44px; color:var(--blue); text-align:left; }
+.profile-editor .profile-access [role=alert] { color:var(--red); }
+.portrait-entry, .portrait-tools {display:flex;flex-direction:column;gap:.45rem;align-items:center;justify-content:center;}
+.portrait-entry {margin-inline:auto;color:var(--blue);}
+.portrait-entry small {font-size:.94rem;line-height:1.4;}
+.portrait-entry .person-face {margin-bottom:0;}
+.portrait-tools small {color:var(--sub);}
+.portrait-picker {border-radius:50%;padding:0;user-select:none;}
+.portrait-picker[data-movable=true] {touch-action:none;cursor:move;}
+.portrait-picker .person-face {pointer-events:none;}
+.portrait-actions {display:flex;flex-wrap:wrap;gap:0 1.25rem;justify-content:center;}
+.portrait-actions button {color:var(--blue);font-weight:500;min-height:44px;}
+.portrait-zoom {display:flex;align-items:center;gap:.8rem;color:var(--sub);font-size:.9rem;margin-top:.6rem;}
+.portrait-zoom input {width:min(52vw,14rem);height:2rem;accent-color:var(--blue);}
+.profile-fields label {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.25rem;align-items:center;
+    padding:.85rem 1rem;color:var(--sub);font-weight:500;font-size:.85rem;}
+.profile-fields label + label {border-top:1px solid var(--line);}
+.profile-fields input, .profile-fields textarea {grid-column:1/-1;width:100%;font:400 1.05rem/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+    padding:.25rem 0;background:transparent;border:none;color:var(--ink);resize:vertical;}
+.profile-fields label:focus-within {color:var(--blue);}
+.profile-fields small {grid-column:2; grid-row:1; font-size:.78rem;}
+.profile-fields [aria-invalid=true] + small {color:var(--red);}
+.profile-editor .fine {max-width:48ch; margin:0 auto;line-height:1.45;}
+.person-hero .my-bio {white-space:pre-wrap;}
+@media(max-width:365px) {
+    .profile-editor .card-toolbar {font-size:.91rem;gap:.1rem;}
+    .profile-editor .card-toolbar [data-slot=dialog-title] {font-size:.97rem;}
+}

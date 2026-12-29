@@ -1,8 +1,5 @@
-//! The plugin's live schema (`contacts_client_api::live`), answered from
-//! what the plugin holds and from nothing else: a resolver never waits and
-//! asks nobody. (Whoever runs the query has the rows read first, and has
-//! Profiles asked about the accounts a run showed: `evaluate` in the
-//! crate's root.)
+//! Resolve Contacts LiveQueries immediately using the local rows. The
+//! caller arranges the deferred public lookup for the accounts shown.
 
 use crate::api::live::{self, Asking, Contact, ContactPage, Granted, Status};
 use crate::{held, people, Kept};
@@ -17,7 +14,7 @@ pub struct Root {
     pub shown: RefCell<BTreeSet<String>>,
     /// This run showed a window of the list.
     pub listed: Cell<bool>,
-    /// This run said whether Profiles lets Contacts read.
+    /// This query selected the status of public reads.
     pub status: Cell<bool>,
 }
 
@@ -42,10 +39,12 @@ impl Root {
     /// says of itself, unless the user turned that off.
     fn as_shown(&self, row: &Kept, profiles_on: bool) -> Contact {
         self.shown.borrow_mut().insert(row.account.clone());
-        let seen = profiles_on
-            .then(|| people::seen(&row.account))
-            .flatten()
-            .unwrap_or_default();
+        let seen = if row.account == self.user {
+            crate::public_profile::seen(&row.account).or_else(|| people::seen(&row.account))
+        } else {
+            profiles_on.then(|| people::seen(&row.account)).flatten()
+        }
+        .unwrap_or_default();
         Contact {
             account: row.account.clone(),
             nickname: row.nickname.clone(),
@@ -104,8 +103,25 @@ impl Root {
             return Ok(None);
         };
         Ok(held(|h| {
-            h.row(&name.to_string())
-                .map(|row| self.as_shown(row, h.profiles_on))
+            let account = if name.is_hashed() {
+                account.clone()
+            } else {
+                name.to_string()
+            };
+            if let Some(row) = h.row(&account) {
+                return Some(self.as_shown(row, h.profiles_on));
+            }
+            // The signed-in account's card exists without inserting a row.
+            // It is never a grant, an export entry or a saved contact.
+            (account == self.user).then(|| {
+                self.as_shown(
+                    &Kept {
+                        account,
+                        ..Default::default()
+                    },
+                    h.profiles_on,
+                )
+            })
         }))
     }
 

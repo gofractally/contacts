@@ -70,20 +70,11 @@ type Contact {
   note: String!
   "When it was added, in seconds since 1970."
   addedAt: UInt64!
-  """
-  The name the account shows, from Profiles; empty if it is not
-  known (not shown, not allowed, or the account gave none).
-  """
+  "The public display name. Empty when hidden, absent or still loading."
   displayName: String!
-  """
-  The few words the account wrote about itself, from Profiles; empty
-  if not known.
-  """
+  "The public biography. Empty when hidden, absent or still loading."
   bio: String!
-  """
-  The path of the account's picture on the Profiles app's site
-  (`/avatar/<account>`); empty if not known.
-  """
+  "The public photo path on the Contacts site. Local overrides are private."
   picture: String!
   """
   The block in which the picture was last seen to change; 0 if it has
@@ -97,15 +88,9 @@ type Contact {
 type Status {
   "How many contacts there are."
   contacts: Int!
-  """
-  Whether the user has what accounts say of themselves (from
-  Profiles) shown beside their contacts.
-  """
+  "Whether to show other accounts' public details in the contact list."
   profilesOn: Boolean!
-  """
-  It is to be shown, and Profiles does not let Contacts read it: the
-  user has not decided there, or said no.
-  """
+  "Public details are enabled but the Contacts service could not supply them."
   profilesRefused: Boolean!
   "How many requests of other apps wait for the user's decision."
   waiting: Int!

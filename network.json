@@ -2,14 +2,10 @@
   "name": "Contacts",
   "version": "0.29.0",
   "scope": "network",
-  "description": "Your contacts: accounts you gave a name of your own, kept on your device",
+  "description": "Public account cards, application keys and a private local address book",
   "depends": [
     {
       "name": "Accounts",
-      "version": "0.29.0"
-    },
-    {
-      "name": "AppStore",
       "version": "0.29.0"
     },
     {
@@ -18,6 +14,10 @@
     },
     {
       "name": "Ipfs",
+      "version": "0.29.0"
+    },
+    {
+      "name": "Transact",
       "version": "0.29.0"
     }
   ],

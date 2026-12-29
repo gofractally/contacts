@@ -9,6 +9,8 @@ const { beforeEach, describe, expect, it } = suite("Approve");
 
 import type { Asking } from "./lib/plugin";
 import { FakePlugin } from "./test/fake-plugin";
+import { exampleCard, cardFixture } from "./test/private";
+import { APPROVE } from "./lib/private-card";
 
 import { made } from "../../tests/host";
 
@@ -110,6 +112,70 @@ describe("an app that wants to look up names", () => {
         await settle();
         expect(plugin.calls).toEqual([{ method: "answer_request", args: { id: "r1", allow: false } }]);
         expect(at("about").textContent).toBe("Not allowed. Nothing was kept.");
+    });
+});
+
+describe("a one-time disclosure of My card", () => {
+    it("previews only the requested values and app purpose, binds approval to the reviewed revision and releases its watch", async () => {
+        const details = cardFixture(exampleCard);
+        const plugin = Object.assign(alice(), {cards:details.api});
+        plugin.waiting = [asking("details", "name,email\nSend a receipt")];
+        await open(plugin);
+        expect(details.sessions).toEqual(["alice/alice"]);
+        expect(at("purpose").textContent).toBe("Send a receipt");
+        expect(at("title").textContent).toContain("shop");
+        for (const part of [exampleCard.name, exampleCard.email]) expect(at("preview").textContent).toContain(part);
+        for (const part of [exampleCard.phone,exampleCard.street,exampleCard.os_id]) expect(document.body.textContent).not.toContain(part);
+        expect(details.calls).toEqual([]);
+        details.push({...exampleCard,email:"changed@example.test"});
+        await settle();
+        expect(at("preview").textContent).toContain("changed@example.test");
+        at("add").click();
+        await settle();
+        expect(details.calls).toEqual([{op:APPROVE,text:"r1",revision:4294967301n}]);
+        expect(at("preview").textContent).toBe("");
+        expect(details.sessions).toEqual(["alice/alice","closed"]);
+    });
+    it("disables sharing when a requested address has no street and keeps refusal available", async () => {
+        const details = cardFixture({...exampleCard, street:""});
+        const plugin = Object.assign(alice(), {cards:details.api});
+        plugin.waiting = [asking("details", "address\nShip an order")];
+        await open(plugin);
+        expect(at<HTMLButtonElement>("add").disabled).toBe(true);
+        expect(at("preview").textContent).toContain(exampleCard.city);
+        expect(at("preview").textContent).not.toContain(exampleCard.email);
+        at("skip").click();
+        await settle();
+        expect(plugin.calls).toEqual([{method:"answer_request",args:{id:"r1",allow:false}}]);
+        expect(details.calls).toEqual([]);
+    });
+});
+
+describe("a membership request", () => {
+    it("names the actual requesting app and grants that app individual membership checks", async () => {
+        const plugin = alice();
+        plugin.waiting = [{ ...asking("trust"), app: "garden", origin: "garden" }];
+        await open(plugin);
+        expect(at("title").textContent).toContain("garden");
+        expect(at("about").textContent).toContain("only yes or no");
+        at("add").click();
+        await settle();
+        expect(plugin.calls).toEqual([{method:"answer_request", args:{id:"r1", allow:true}}]);
+        expect(at("about").textContent).toContain("garden");
+    });
+});
+
+describe("a request for a specific contact field", () => {
+    it("names the app, contact and field without reading the private value", async () => {
+        const plugin = alice();
+        plugin.waiting = [asking("field", "bob\nnote")];
+        await open(plugin);
+        expect(plugin.opened).toEqual(["request r1"]);
+        expect(at("title").textContent).toBe("Let shop read the private note for @bob?");
+        expect(at("add").textContent).toBe("Allow this field only");
+        at("add").click();
+        await settle();
+        expect(plugin.calls).toEqual([{ method: "answer_request", args: { id: "r1", allow: true } }]);
     });
 });
 

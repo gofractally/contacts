@@ -8,3 +8,134 @@
 /// @auth Forwarded by the HTTP service.
 /// @return An HTTP response if handled.
 fn serveSys() {}
+
+/// @action getProfile
+/// @brief Read an account's public profile.
+/// @param account Account being looked up.
+/// @auth Read-only service call.
+/// @return Published profile record for this account.
+fn getProfile() {}
+
+/// @action getProvider
+/// @brief Read the provider associated with an account.
+/// @param account Account being looked up.
+/// @auth Read-only service call.
+/// @return Provider origin when configured.
+fn getProvider() {}
+
+/// @action removeAvatar
+/// @brief Remove the caller's avatar from the profile site.
+/// @auth The owner of this profile.
+/// @return No return value.
+fn removeAvatar() {}
+
+/// @action setProfile
+/// @brief Replace the caller's public display name and biography.
+/// @param display_name Name shown to other users.
+/// @param bio Short public description.
+/// @auth The owner of this profile.
+/// @return No return value.
+fn setProfile() {}
+
+/// @action setProvider
+/// @brief Update the origin serving the caller's profile.
+/// @param origin Provider origin to associate with this profile.
+/// @auth The owner of this profile.
+/// @return No return value.
+fn setProvider() {}
+
+/// @action uploadAvatar
+/// @brief Publish an avatar at the caller's profile path.
+/// @param image Encoded avatar file.
+/// @param contentType Image format of the submitted bytes.
+/// @auth The owner of this profile.
+/// @return No return value.
+fn uploadAvatar() {}
+
+/// @action hasAvatar
+/// @brief Check whether an account published a profile picture.
+/// @param account The public account.
+/// @auth Read-only service call.
+/// @return True when the public picture exists.
+fn hasAvatar() {}
+
+/// @action getAvatar
+/// @brief Read a published account picture.
+/// @param account The public account.
+/// @auth Read-only service call.
+/// @return MIME type and image bytes, if published.
+fn getAvatar() {}
+
+/// @action getPhotoBlock
+/// @brief Read the block of the last public photo replacement.
+/// @param account The public account.
+/// @auth Read-only service call.
+/// @return The public photo block, or zero if absent.
+fn getPhotoBlock() {}
+
+/// @action set
+/// @brief Publish or rotate the sender's signing and encryption roots.
+/// @param expectVersion Current root version, or zero for first publication.
+/// @param suite Supported derivation suite.
+/// @param encRoot Compressed encryption public key and its chain code.
+/// @param sigRoot Compressed signing public key and its chain code.
+/// @auth The owner of these public keys.
+/// @return No return value.
+fn set() {}
+
+/// @action publishAccount
+/// @brief Publish the sender's first-contact key if absent.
+/// @param suite Supported first-contact suite.
+/// @param firstContact Extended first-contact public key.
+/// @auth The owner of the first-contact key.
+/// @return No return value.
+fn publishAccount() {}
+
+/// @action publishStatement
+/// @brief Fill the sender's empty statement-key slot.
+/// @param statement Compressed statement public key.
+/// @auth The owner of the statement key.
+/// @return No return value.
+fn publishStatement() {}
+
+/// @action initAccount
+/// @brief Set first-contact material when an account is created.
+/// @param account The newly created account.
+/// @param init First-contact public key and optional statement key.
+/// @auth Only the auth-sig service.
+/// @return No return value.
+fn initAccount() {}
+
+/// @action publishAppKey
+/// @brief Publish a key for an app if the sender has none there.
+/// @param app Application account.
+/// @param kind Plain or extended public key.
+/// @param key Compressed key with optional chain code.
+/// @auth The owner of this app key.
+/// @return No return value.
+fn publishAppKey() {}
+
+/// @action removeAppKey
+/// @brief Remove the sender's published key for an app.
+/// @param app Application account.
+/// @auth The owner of this app key.
+/// @return No return value.
+fn removeAppKey() {}
+
+/// @action removeAccount
+/// @brief Withdraw the sender's first-contact key, retaining root history and public card.
+/// @auth The owner of the first-contact key.
+/// @return No return value.
+fn removeAccount() {}
+
+/// @action verifyApp
+/// @brief Verify an app-scoped Vault statement against the account's published keys.
+/// @param account Account that signed the statement.
+/// @param app Originating application account.
+/// @param version Version of the signing root.
+/// @param context Protocol and message type fixed by the receiving app.
+/// @param digest Hash of the versioned canonical statement.
+/// @param signature Compact K1 signature.
+/// @auth Any caller. This action reads public information only.
+/// @return Zero for invalid, one for the current version, two for a historical version.
+fn verifyApp() {}

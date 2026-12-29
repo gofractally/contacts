@@ -16,17 +16,7 @@
 //! WHAT IT ASKS OF OTHERS.
 //! - Its own service, by query through the host: whether an account
 //!   exists ([`known`]). A client plugin can query no other service.
-//! - Profiles' client plugin, through the broker: PEOPLE ARE SHOWN THROUGH
-//!   PROFILES (display name, picture, the few words an account says of
-//!   itself), unless the user turned that off (`show_profiles`). ONE LIVE
-//!   QUERY of Profiles' plugin is kept open for the accounts the open
-//!   queries here show (`people`): what it answers is held, and each of
-//!   its answers is the next answer of the queries here. The list never
-//!   waits for it. Whether Contacts may read is Profiles' to decide and to
-//!   ask the user (once; a no is kept there): its live query says which,
-//!   and asks nobody; Contacts asks in so many words (`request_permission`)
-//!   the first time a list is shown, and when the user says "Show them".
-//!
+//! - Public cards are read from Contacts itself in batches and followed by UI events.
 //! WHAT OTHER APPS GET. One contact the user picks (`pick`), the account
 //! a name stands for (`resolve`, once the user allowed that app), or the
 //! word that an account they suggested is a contact now (`suggest`: the
@@ -35,10 +25,23 @@
 
 pub use contacts_client_api as api;
 
+mod blocked;
+mod disclosure;
+pub mod directory;
+mod feed;
+mod fields;
+mod moderation;
+mod panel;
 mod people;
+mod private;
+mod photo;
+mod public_profile;
 pub mod query;
 mod text;
+mod trust;
+mod vcard;
 
+use api::directory::{ChangedKeys, Entry, KeyOf};
 use api::{events, problem, what, ApiHandler, Contact, Imported, Outcome, Skipped};
 use psibase::AccountNumber;
 use psibase_client_plugin::{
@@ -69,10 +72,10 @@ pub struct Setting {
 }
 table!(Setting, persistent, String, |row| row.name.clone());
 
-/// The setting: names and pictures are read from Profiles.
+/// Show public names and pictures beside other contacts.
 const SHOW_PROFILES: &str = "show-profiles";
 
-/// An app the user let ask which account a name stands for.
+/// A per-app local grant. Contact trust has a separate key from nickname resolution.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PsszPack, PsszUnpack, ToPsszSchema, JsonText)]
 pub struct Permission {
     pub app: String,
@@ -267,9 +270,6 @@ struct State {
     /// The nicknames (in lower case) of contacts that are being written: a
     /// nickname is taken from the moment it was looked at.
     taking: BTreeSet<String>,
-    /// Profiles was asked, in so many words, whether Contacts may read,
-    /// since the plugin started or the user last said "Show them".
-    requested: bool,
     /// The accounts each open live query showed at its last answer, by the
     /// query's number here.
     shown: BTreeMap<u64, BTreeSet<String>>,
@@ -295,11 +295,8 @@ pub fn held<R>(f: impl FnOnce(&Held) -> R) -> R {
     HELD.with(|h| f(&h.borrow()))
 }
 
-/// WHAT IS HELD IS THIS, as given, with what Profiles is taken to have said
-/// of accounts (`people`: account, the name it shows) and whether it lets
-/// Contacts read. For the tests of this app's views, which answer the
-/// queries they prepared with this plugin's own schema ([`query::Root`])
-/// over rows they name; the plugin itself never calls it.
+/// Seed the local rows and public query state for tests of the app's
+/// views. The views use their own queries against the Contacts schema.
 #[doc(hidden)]
 pub fn hold(held: Held, people: &[(&str, &str)], refused: bool) {
     HELD.with(|h| *h.borrow_mut() = held);
@@ -395,20 +392,28 @@ async fn load() -> Result<()> {
         }
         page = Page::after(pcp::page::MAX_PAGE, rows.page_info.end_cursor.clone());
     }
-    // PEOPLE ARE SHOWN THROUGH PROFILES unless the user turned that off
-    // here (2026-12-10; until then it was off until turned on). Whether
-    // Contacts may read is Profiles' to decide, and the user's there.
+    // Show other contacts' public details by default. My card is independent.
     read.profiles_on = Table::<Setting>::new()
         .get(&SHOW_PROFILES.to_string())
         .await?
         .map_or(true, |s| s.on);
-    let all = Page::first(pcp::page::MAX_PAGE);
-    for row in Table::<Permission>::new().range(all.clone()).await?.nodes() {
-        read.permissions.insert(row.app.clone(), row.clone());
+    macro_rules! load_all {
+        ($kind:ty,$dest:ident,$key:ident) => {
+            let mut page = Page::first(pcp::page::MAX_PAGE);
+            loop {
+                let rows = Table::<$kind>::new().range(page).await?;
+                for row in rows.nodes() {
+                    read.$dest.insert(row.$key.clone(), row.clone());
+                }
+                if !rows.page_info.has_next_page {
+                    break;
+                }
+                page = Page::after(pcp::page::MAX_PAGE, rows.page_info.end_cursor);
+            }
+        };
     }
-    for row in Table::<Asked>::new().range(all).await?.nodes() {
-        read.asked.insert(row.id.clone(), row.clone());
-    }
+    load_all!(Permission, permissions, app);
+    load_all!(Asked, asked, id);
     HELD.with(|h| *h.borrow_mut() = read);
     // A choice nobody came for is nothing.
     let now = pcp::now_ms();
@@ -628,24 +633,8 @@ async fn place(mut row: Kept, add: bool, exist: &BTreeMap<String, bool>) -> Resu
     Ok(Outcome::default())
 }
 
-fn profiles() -> profiles_client_api::api::Proxy<Remote> {
-    profiles_client_api::api::Proxy(Remote::new(profiles_client_api::SERVICE))
-}
-
-/// Asks Profiles, in so many words, whether Contacts may read (its
-/// question is raised there once; it says `needs-user` until the user
-/// decided, and its live query then says what they decided).
-async fn request_profiles() -> Result<()> {
-    profiles()
-        .request_permission(
-            profiles_client_api::what::PROFILES.to_string(),
-            "to show the name and picture of each of your contacts".to_string(),
-        )
-        .await
-}
-
 /// One answer of a live query: the query run over what is held, after it
-/// was read if it was not. What it shows of people is asked of Profiles
+/// was read if it was not. Public identities are read from Contacts
 /// from here on (`people`): this answer does not wait for it.
 async fn evaluate(query: &[u8], number: u64) -> Result<Live> {
     let user = host::user();
@@ -670,24 +659,12 @@ async fn evaluate(query: &[u8], number: u64) -> Result<Live> {
         let opened = s.shown.insert(number, shown).is_none();
         (s.shown.values().flatten().cloned().collect(), opened)
     });
-    if held(|h| h.profiles_on) {
-        // (Opened from this task: on a request this app's own view began.)
-        people::want(all, opened);
-        // THE FIRST LIST SHOWN ASKS: Profiles raises its question once.
-        // (One contact looked up alone raises none.)
-        if root.listed.get()
-            && people::state() == profiles_client_api::live::state::NONE
-            && !state(|s| std::mem::replace(&mut s.requested, true))
-        {
-            pcp::spawn(async {
-                let _ = request_profiles().await;
-                Ok(())
-            });
-        }
-    } else {
-        people::close();
-    }
-    let (block, pending, followed) = match people && held(|h| h.profiles_on) {
+    let enabled = held(|h| h.profiles_on);
+    let mut wanted = all;
+    if !enabled { wanted.retain(|name| name == &user); }
+    let active = !wanted.is_empty();
+    people::want(wanted, opened);
+    let (block, pending, followed) = match people && active {
         true => people::as_of(),
         // (The user's own rows on this device: of no block, nothing of
         // them waits for the chain, and every change comes by itself.)
@@ -701,14 +678,18 @@ async fn evaluate(query: &[u8], number: u64) -> Result<Live> {
     })
 }
 
-/// An open live query's place among those whose accounts Profiles is
-/// asked about: given up when the query is let go of.
+/// Track the public rows selected by a live query until it closes.
 struct Open(u64);
 
 impl Drop for Open {
     fn drop(&mut self) {
         // (Not while the thread's state is being torn down.)
-        let _ = STATE.try_with(|s| s.borrow_mut().shown.remove(&self.0));
+        let _ = STATE.try_with(|s| {
+            if let Ok(mut state) = s.try_borrow_mut() {
+                state.shown.remove(&self.0);
+                if state.shown.is_empty() { people::close(); }
+            }
+        });
     }
 }
 
@@ -717,13 +698,30 @@ impl Drop for Open {
 /// Contacts' view to the front for it, and gives the refusal the caller is
 /// answered with at once: the user has to decide first. Nothing waits here.
 async fn ask_user(app: &str, what: &str, text: &str, sentence: &str) -> Result<Error> {
-    loaded().await?;
-    let before = held(|h| {
-        h.asked
-            .values()
+    let before = if what == what::TRUST {
+        // A membership permission request never opens the contact list.
+        Table::<Asked>::new()
+            .range(Page::first(pcp::page::MAX_PAGE))
+            .await?
+            .nodes()
             .find(|row| row.app == app && row.what == what)
             .cloned()
-    });
+    } else {
+        loaded().await?;
+        held(|h| {
+            h.asked
+                .values()
+                .find(|row| row.app == app && row.what == what)
+                .cloned()
+        })
+    };
+    if matches!(what, what::FIELD | what::DETAILS)
+        && before.as_ref().is_some_and(|r| r.text != text)
+    {
+        return Err(Error::new(
+            "Decide the pending contact field request first.",
+        ));
+    }
     // (A suggestion is of ONE account: an app that suggests another while
     // the first waits has the first taken back. One waits for an app.)
     let stale = before
@@ -799,7 +797,50 @@ mod invite_app {
 }
 
 impl ApiHandler for Contacts {
+    async fn roots_of(&self, accounts: Vec<String>) -> Result<Vec<Entry>> {
+        directory::Directory.roots_of(accounts).await
+    }
+
+    async fn signing_key(&self, account: String, app: String) -> Result<(u32, Vec<u8>)> {
+        directory::Directory.signing_key(account, app).await
+    }
+
+    async fn verify_app(&self, account: u64, app: u64, version: u32, context: Vec<u8>, digest: [u8; 32], signature: Vec<u8>) -> Result<u8> {
+        directory::Directory.verify_app(account, app, version, context, digest, signature).await
+    }
+
+    async fn key_of(&self, account: String, app: String) -> Result<KeyOf> {
+        directory::Directory.key_of(account, app).await
+    }
+
+    async fn key_reply(&self, account: String, app: String, ask: Option<Vec<u8>>, answer: Option<Vec<u8>>) -> Result<Option<Vec<u8>>> {
+        directory::Directory.key_reply(account, app, ask, answer).await
+    }
+
+    async fn review_key(&self, account: String, app: String) -> Result<bool> {
+        directory::Directory.review_key(account, app).await
+    }
+
+    async fn changed_keys(&self) -> Result<ChangedKeys> {
+        directory::Directory.changed_keys().await
+    }
+
+    async fn adopt_key(&self, account: String, app: String, now: String) -> Result<bool> {
+        directory::Directory.adopt_key(account, app, now).await
+    }
+
+    async fn dismiss_key(&self, account: String, app: String, now: String) -> Result<bool> {
+        directory::Directory.dismiss_key(account, app, now).await
+    }
+
+    async fn refresh(&self) -> Result<()> {
+        directory::Directory.refresh().await
+    }
+
     async fn login(&self, _user: String, _service: String, _chain: String) -> Result<()> {
+        directory::reset();
+        disclosure::forget();
+        public_profile::reset();
         Ok(())
     }
 
@@ -876,6 +917,22 @@ impl ApiHandler for Contacts {
         resolve_text(&text).await
     }
 
+    async fn request_trust(&self) -> Result<bool> {
+        trust::request().await
+    }
+    async fn trust_allowed(&self) -> Result<bool> {
+        trust::allowed().await
+    }
+    async fn is_blocked(&self, account: String) -> Result<bool> {
+        blocked::contains(&account).await
+    }
+    async fn has_blocks(&self) -> Result<bool> {
+        blocked::active().await
+    }
+    async fn is_contact(&self, account: String) -> Result<bool> {
+        trust::contains(account).await
+    }
+
     async fn resolve_allowed(&self) -> Result<bool> {
         let app = other_app()?;
         loaded().await?;
@@ -925,7 +982,112 @@ impl ApiHandler for Contacts {
         .await?)
     }
 
+    async fn private_cards(&self, request: Vec<u8>) -> Result<Vec<u8>> {
+        if let Some(bytes) = request.strip_prefix(photo::PREFIX) {
+            return photo::request(bytes).await;
+        }
+        private::request(request).await
+    }
+    async fn request_details(
+        &self,
+        fields: Vec<String>,
+        purpose: String,
+    ) -> Result<api::cards::SharedDetails> {
+        disclosure::request(fields, purpose).await
+    }
+    async fn edit_my_profile(&self, request: Vec<u8>) -> Result<Vec<u8>> {
+        public_profile::open(request).await
+    }
+
+    async fn choose_my_photo(&self, account: String) -> Result<Vec<u8>> {
+        public_profile::choose(&account).await
+    }
+
+    async fn save_my_profile(
+        &self,
+        account: String,
+        change_words: bool,
+        display_name: String,
+        bio: String,
+        picture: u8,
+        image: Vec<u8>,
+        token: String,
+        change_provider: bool,
+        provider: String,
+    ) -> Result<String> {
+        public_profile::save(
+            account, change_words, display_name, bio, picture, image, token,
+            change_provider, provider,
+        )
+        .await
+    }
+
+    async fn app_providers(&self) -> Result<Vec<String>> {
+        panel::providers().await
+    }
+    async fn app_inventory_changed(&self, user: String) -> Result<()> {
+        if host::sender() != envelope::HOST || signed_in()? != user {
+            return Err(Error::new("Only the host can refresh installed apps."));
+        }
+        panel::changed();
+        Ok(())
+    }
+    async fn annotation_access(&self, app: String) -> Result<bool> {
+        panel::access(&app).await
+    }
+    async fn set_annotation_access(&self, app: String, allow: bool) -> Result<bool> {
+        panel::allow(&app, allow, false).await
+    }
+    async fn card_access(&self, request: Vec<u8>) -> Result<Vec<u8>> {
+        mine()?;
+        if request.len() > 128 {
+            return Err(Error::new("Invalid card permission request."));
+        }
+        let (app, allow, checks) = match psio::from_pssz::<(String, bool)>(&request) {
+            Ok((app, allow)) => (app, allow, false),
+            Err(_) => psio::from_pssz::<(String,bool,bool)>(&request)?,
+        };
+        Ok(psio::to_pssz(&panel::allow(&app, allow, checks).await?))
+    }
+    async fn app_schema(&self, app: String) -> Result<api::contact_settings::Schema> {
+        panel::schema(&app).await
+    }
+    async fn set_app_setting(
+        &self,
+        app: String,
+        edit: api::contact_settings::Edit,
+    ) -> Result<api::contact_settings::Snapshot> {
+        panel::save(&app, edit).await
+    }
+    async fn app_panel(&self, request: Vec<u8>) -> Result<Vec<u8>> {
+        panel::web(request).await
+    }
+    async fn contact_field_allowed(&self, account: String, field: String) -> Result<bool> {
+        fields::allowed(&account, &field).await
+    }
+    async fn read_contact_field(&self, account: String, field: String) -> Result<Option<String>> {
+        fields::read(account, field).await
+    }
     async fn live(&self, query: Vec<u8>) -> Result<Live> {
+        if let Some(q) = query.strip_prefix(api::directory::LIVE) {
+            return directory::Directory.live(q.to_vec()).await;
+        }
+        if let Some(q) = query.strip_prefix(photo::PREFIX) {
+            return photo::watch(q).await;
+        }
+        if let Some(q) = query.strip_prefix(api::cards::BLOCKED) {
+            return blocked::watch(q).await;
+        }
+        if let Some(q) = query.strip_prefix(api::cards::LIVE) {
+            return private::watch(q).await;
+        }
+        if query == b"CX01" { return panel::actions().await; }
+        if query == b"CI01" {
+            return panel::inventory().await;
+        }
+        if let Some(q) = query.strip_prefix(api::contact_settings::PANEL) {
+            return panel::watch(q).await;
+        }
         if !own_view() {
             return Err(Error::new(api::live::NOT_YOURS));
         }
@@ -999,12 +1161,60 @@ impl ApiHandler for Contacts {
                 format!("{} is not in your contacts.", account.trim()),
             ));
         };
-        if !table.erase_if(&before.account, &before).await? {
+        // Deleting a saved contact revokes field access, including on a future re-add.
+        let grants: Vec<_> = held(|h| {
+            h.permissions
+                .values()
+                .filter(|p| fields::belongs(p, &before.account))
+                .map(|p| p.app.clone())
+                .collect()
+        });
+        let waiting: Vec<_> = held(|h| {
+            h.asked
+                .values()
+                .filter(|r| {
+                    r.what == what::FIELD
+                        && r.text
+                            .split_once('\n')
+                            .is_some_and(|(a, _)| a == before.account)
+                })
+                .cloned()
+                .collect()
+        });
+        let mut row = table.erasure(&before.account);
+        row.check = true;
+        row.expect = Some(psio::to_pssz(&before));
+        let mut changes = vec![row];
+        // My card is independent of an optional address-book entry for self.
+        if before.account != host::user() {
+            changes.push(Table::<private::SealedCard>::new().erasure(&before.account));
+            changes.push(Table::<photo::SealedPhoto>::new().erasure(&before.account));
+        }
+        for key in &grants {
+            changes.push(Table::<Permission>::new().erasure(key));
+        }
+        for request in &waiting {
+            // An approval that raced deletion may have created another grant.
+            // Retry from the current store if any pending request changed.
+            let mut erase = Table::<Asked>::new().erasure(&request.id);
+            erase.check = true;
+            erase.expect = Some(psio::to_pssz(request));
+            changes.push(erase);
+        }
+        if !host::proxy().table_apply(changes).await? {
             return Err(Error::new("the contact was changed meanwhile: try again"));
         }
         wrote(|held| {
+            for key in grants {
+                held.permissions.remove(&key);
+            }
+            for request in waiting {
+                held.asked.remove(&request.id);
+            }
             held.take(&before.account);
         });
+        private::changed();
+        photo::changed(&before.account);
         emit().contacts_changed();
         Ok(Outcome::default())
     }
@@ -1090,6 +1300,10 @@ impl ApiHandler for Contacts {
             .await
     }
 
+    async fn public_card_events(&self) -> Result<host::Update> {
+        people::public_events().await
+    }
+
     async fn show_profiles(&self, on: bool) -> Result<()> {
         mine()?;
         loaded().await?;
@@ -1099,26 +1313,18 @@ impl ApiHandler for Contacts {
                 on,
             })
             .await?;
-        state(|s| s.requested = on);
-        if !on {
-            people::close();
-        }
-        // (Every open query is answered again: without what Profiles says,
-        // or with it once Profiles has answered the query opened for them.)
         wrote(|held| held.profiles_on = on);
-        if !on || people::state() == profiles_client_api::live::state::GRANTED {
-            return Ok(());
-        }
-        // Asked now, of Profiles, in so many words: Profiles decides
-        // whether Contacts may read, and asks the user in its own view if
-        // it has no answer yet. Its refusal is the view's to take, with
-        // its kind (`needs-user`: the user decides in Profiles).
-        request_profiles().await
+        Ok(())
     }
 
     async fn revoke(&self, app: String) -> Result<()> {
         mine()?;
-        loaded().await?;
+        if let Some(provider) = app.strip_suffix("/annotate") {
+            return panel::allow(provider, false, false).await.map(|_| ());
+        }
+        if !app.ends_with("/trust") {
+            loaded().await?;
+        }
         Table::<Permission>::new().erase(&app).await?;
         // Taken back on purpose: the app is asked about again, also in
         // this session.
@@ -1130,12 +1336,26 @@ impl ApiHandler for Contacts {
     }
 
     async fn answer_request(&self, id: String, allow: bool) -> Result<()> {
+        if trust::is_request(&id) {
+            return trust::decide(id, allow).await;
+        }
         // The decision is the user's, made in this app's own view: no
         // other app's plugin, and no other app's view, can give it.
         mine()?;
         loaded().await?;
-        let Some(row) = held(|h| h.asked.get(&id).cloned()).filter(|row| row.what == what::RESOLVE)
-        else {
+        let request = held(|h| h.asked.get(&id).cloned());
+        if let Some(row) = request.as_ref().filter(|row| row.what == what::DETAILS) {
+            if allow {
+                return Err(Error::new(
+                    "Review the exact details on My card before sharing.",
+                ));
+            }
+            return disclosure::decline(row.clone()).await;
+        }
+        if let Some(row) = request.as_ref().filter(|row| row.what == what::FIELD) {
+            return fields::decide(row.clone(), allow).await;
+        }
+        let Some(row) = request.filter(|row| row.what == what::RESOLVE) else {
             return Err(Error::new("that request is not waiting any more"));
         };
         // THE DECISION IS ONE WRITE, and one answer of every open query.
@@ -1270,7 +1490,11 @@ fn suggestion(text: &str) -> (String, String, String) {
 psibase_client_plugin::export! {
     contract: 2,
     interfaces: [api::api::Tag, api::events::api::Tag],
-    tables: [Kept, Setting, Permission, Asked, Chosen, Suggested],
+    tables: [Kept, Setting, Permission, Asked, Chosen, Suggested, private::SealedCard, blocked::BlockedAccount, photo::SealedPhoto,
+             api::directory::Remembered, api::directory::RememberedApp,
+             api::directory::ChangedSeen, api::directory::AskedBy,
+             api::directory::RememberedAnswer, api::directory::DifferingAnswer,
+             api::directory::AskMade, api::directory::DismissedAnswer],
     dispatch: |m: psibase_client_plugin::Incoming| async move {
         api::api_dispatch(&Contacts, &m.method, &m.body).await
     },

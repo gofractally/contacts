@@ -44,14 +44,14 @@ describe("what the approval page says", () => {
         expect(wordsFor(asking("carol\n\n"), "bob", "alice", false).about).toBe("This question is for @alice. You are signed in as @bob.");
     });
     it("asks whether an app may look up names, says what it learns and for how long, with Allow and Not now", () => {
-        const words = wordsFor({ what: "resolve", text: " buddy ", app: "chat" }, "alice", "alice", false);
-        expect(words.title).toBe("Let the chat app look up names in your contacts?");
+        const words = wordsFor({ what: "resolve", text: " buddy ", app: "garden" }, "alice", "alice", false);
+        expect(words.title).toBe("Let the garden app look up names in your contacts?");
         expect(words.about).toBe("It asks who “buddy” is. Allowed, it is told which account a name stands for: a nickname you gave a contact, or an account's own name. It never gets your list.");
         expect(words.more).toContain("It may ask about any name");
         expect(words.more).toContain("until you take it back in Contacts");
         expect(words.more).toContain("Not now keeps nothing");
         expect([words.answer, words.naming, words.add, words.skip]).toEqual(["resolve", false, "Allow", "Not now"]);
-        expect(wordsFor({ what: "resolve", text: "", app: "chat" }, "alice", null, false).about.startsWith("Allowed, it is told")).toBe(true);
+        expect(wordsFor({ what: "resolve", text: "", app: "garden" }, "alice", null, false).about.startsWith("Allowed, it is told")).toBe(true);
     });
     it("has the user choose one contact for an app, or nobody", () => {
         const words = wordsFor({ what: "pick", text: "", app: "shop" }, "alice", "alice", false);
@@ -59,15 +59,41 @@ describe("what the approval page says", () => {
         expect(words.about).toContain("the account of the one you press");
         expect([words.answer, words.add, words.skip]).toEqual(["pick", "", "Nobody"]);
     });
+    it("distinguishes contact membership from nickname resolution", () => {
+        const request = {what: "trust", app: "garden", text: ""};
+        const answer = wordsFor(request, "alice", "alice", false);
+        expect(answer.answer).toBe("trust");
+        expect(answer.about).toContain("only yes or no");
+        expect(answer.more).toContain("Revoke");
+        expect(answer.title).toContain("garden");
+        expect(wordsFor({...request, app: "lodge"}, "alice", "alice", false).title).toContain("lodge");
+        expect(wordsFor({...request, app: ""}, "alice", "alice", false).answer).toBe("none");
+    });
+    it("describes one grant and rejects malformed or broader requests", () => {
+        const ask = (text: string) => wordsFor({what: "field", app: "lodge", text}, "alice", "alice", false);
+        const request = ask("carol\nnote");
+        expect(request.title).toBe("Let lodge read the private note for @carol?");
+        expect(request.add).toBe("Allow this field only");
+        expect(request.more).toContain("Revoke");
+        for (const value of ["carol\n*", "carol\nnote\nnickname", "\nnote", "not a name\nnote"]) {
+            expect(ask(value).answer).toBe("none");
+        }
+    });
+
+    it("rejects unrecognized groups and malformed one-time disclosure prompts", () => {
+        for (const text of ["os_id\nTest", "email,email\nTest", "name\n", "address\nWhy\nmore"])
+            expect(wordsFor(asking(text, "details"), "alice", null, false).answer).toBe("none");
+    });
+
     // NO REQUEST EVER REACHES A PAGE WITH NOTHING TO PRESS (2026-12-12: Chat's first `resolve` showed "answered in
     // Contacts itself. Open Contacts to answer." and no button; nothing in Contacts answered it either).
     it("gives every kind of waiting request, shown to the account it is for, at least one button and an answer", () => {
-        const texts: Record<(typeof KINDS)[number], string[]> = { add: ["carol\nMom\n/", "carol", "Not A Name\nx", ""], resolve: ["buddy", ""], pick: [""] };
+        const texts: Record<(typeof KINDS)[number], string[]> = { add: ["carol\nMom\n/", "carol", "Not A Name\nx", ""], resolve: ["buddy", ""], pick: [""], trust: [""], field: ["carol\nnote", "bob\nnickname", "bob\nadded_at"], details: ["name,email\nYour receipt"] };
         for (const what of KINDS)
             for (const text of texts[what])
                 for (const forUser of ["alice", null])
                     for (const known of [false, true]) {
-                        const words = wordsFor({ what, text, app: "chat" }, "alice", forUser, known);
+                        const words = wordsFor({ what, text, app: "garden" }, "alice", forUser, known);
                         expect([words.add, words.skip].filter(Boolean).length, `${what} "${text}"`).toBeGreaterThan(0);
                         expect(words.answer, `${what} "${text}"`).toBe(what);
                         expect(words.title && words.about, `${what} "${text}"`).toBeTruthy();

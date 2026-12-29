@@ -12,26 +12,17 @@ export const SignedOut = ({ onSignIn }: { onSignIn: () => void }) => (
 export const NoContacts = ({
     onAdd,
     onBringIn,
+    onPermissions,
 }: {
     onAdd: () => void;
     onBringIn: () => void;
+    onPermissions: () => void;
 }) => (
-    <div className="mx-auto mt-10 w-full max-w-xl space-y-5 p-6 text-center text-sm" data-testid="no-contacts">
-        <h2 className="text-lg font-semibold">You have no contacts yet.</h2>
-        <p>
-            A contact is an account you gave a name of your own, so that you can find it again and recognise it.
-            Your contacts are kept on this device only. Nobody else can see them, and they are not stored on the
-            network.
-        </p>
-        <p>
-            <Button onClick={onAdd} data-testid="add">Add a contact</Button>
-        </p>
-        <p className="flex flex-wrap items-center justify-center gap-3">
-            Used Contacts on another device?
-            <Button variant="outline" onClick={onBringIn} data-testid="bring-in">Bring in a saved list</Button>
-        </p>
-        <p className="text-muted-foreground">
-            Contacts you kept with the old Profiles page are not carried over. Add them again here.
-        </p>
+    <div className="empty-note" data-testid="no-contacts">
+        <h2>No contacts yet</h2>
+        <p>Your contacts stay private until you choose to share them.</p>
+        <button type="button" className="fill" onClick={onAdd} data-testid="add">Add a contact</button>
+        <button type="button" onClick={onBringIn} data-testid="bring-in">Import contacts</button>
+        <button type="button" onClick={onPermissions}>App permissions</button>
     </div>
 );

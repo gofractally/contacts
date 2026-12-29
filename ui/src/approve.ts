@@ -13,10 +13,11 @@ import type { ClientPluginState } from "@psibase/common-lib";
 
 import { livePlugin } from "./lib/live";
 import { type Asking, type Contact, ROWS, type Stop, watchRows } from "./lib/plugin";
-import { type Words, suggestionOf, wordsFor } from "./lib/suggestion";
+import { type Words, detailsOf, suggestionOf, wordsFor } from "./lib/suggestion";
+import { APPROVE, detailNames, detailValue, type Details } from "./lib/private-card";
 import { why } from "./lib/words";
 
-import { identiconElement } from "./identicon";
+import { drawFace } from "./lib/face";
 
 const plugin = livePlugin();
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -45,6 +46,71 @@ let over = false;
 /** The person's answer is on its way. */
 let held = false;
 
+let stopDetails: Stop | undefined;
+let reviewed: bigint | undefined;
+let displayed: Details | undefined;
+const closePreview = () => {
+    stopDetails?.();
+    stopDetails = undefined;
+    displayed = undefined;
+    reviewed = undefined;
+    $("preview").replaceChildren();
+    $("purpose").textContent = "";
+    $("disclosure").hidden = true;
+};
+const review = (owner: string | null | undefined) => {
+    const request = detailsOf(asking);
+    if (words.answer !== "details" || !owner || !request) {
+        closePreview();
+        return;
+    }
+    $("disclosure").hidden = false;
+    $("purpose").textContent = request.purpose;
+    const preview = $("preview");
+    const render = () => {
+        if (held || over || words.answer !== "details") return;
+        const person = displayed?.cards[0];
+        let ready = !!person;
+        preview.replaceChildren(...request.parts.map(key => {
+            const line = document.createElement("div");
+            const label = document.createElement("dt");
+            label.textContent = detailNames[key];
+            const value = document.createElement("dd");
+            value.dir = "auto";
+            const text = person ? detailValue(person,key) : "";
+            value.textContent = text || (displayed ? "Missing" : "Waiting…");
+            if (!text.trim() || (key === "address" && !person?.street.trim())) {
+                ready = false;
+                value.className = "missing";
+                if (key === "address" && text) value.textContent += "\nStreet address missing";
+            }
+            line.append(label, value);
+            return line;
+        }));
+        reviewed = ready ? displayed?.revision : undefined;
+        add.disabled = reviewed === undefined;
+        say(displayed && !ready ? "Add the missing details in Contacts under My card before sharing." : "");
+    };
+    const fail = (error: unknown) => {
+        if (over) return;
+        displayed = undefined;
+        reviewed = undefined;
+        preview.replaceChildren();
+        add.disabled = true;
+        say(why(error), true);
+    };
+    render();
+    if (!plugin.cards) return fail("Private details are unavailable");
+    if (stopDetails) return;
+    try {
+        stopDetails = plugin.cards.watch(owner, owner, details => {
+            if (over) return;
+            displayed = details;
+            render();
+        }, fail);
+    } catch (cause) { fail(cause); }
+};
+
 const draw = (user: string | null | undefined, known: boolean) => {
     words = wordsFor(asking, user, forUser, known);
     $("title").textContent = words.title;
@@ -55,11 +121,13 @@ const draw = (user: string | null | undefined, known: boolean) => {
     add.textContent = words.add;
     skip.hidden = !words.skip;
     skip.textContent = words.skip;
+    review(user);
     choices.hidden = words.answer !== "pick";
     const suggestion = words.add ? suggestionOf(asking) : undefined;
     const face = $("face");
     face.hidden = !suggestion;
-    if (suggestion) face.replaceChildren(identiconElement(suggestion.account, 96));
+    if (suggestion) drawFace(face, suggestion.account, 96, knownPhoto);
+    else face.replaceChildren();
     return suggestion;
 };
 
@@ -73,6 +141,7 @@ const hold = (off: boolean) => {
 /** Decided. Where nobody takes this page away or sends the person back, it says what was done. */
 const decided = (text: string) => {
     over = true;
+    closePreview();
     asking = null;
     $("naming").hidden = add.hidden = skip.hidden = choices.hidden = moreChoices.hidden = true;
     $("more").textContent = "";
@@ -91,6 +160,7 @@ const answer = (call: () => Promise<{ problem: string; text: string } | null>, d
             say(outcome.text, true);
         },
         (e) => {
+            if (over) return;
             hold(false);
             show();
             say(why(e), true);
@@ -106,9 +176,15 @@ const row = (contact: Contact) => {
     button.className = "choice";
     button.dataset.account = contact.account;
     button.disabled = held;
+    const face = document.createElement("span");
+    face.className = "face";
+    face.setAttribute("aria-hidden","true");
+    drawFace(face,contact.account,36,contact.avatar);
+    const lines = document.createElement("span");
+    button.append(face,lines);
     const name = contact.nickname || contact.display_name;
-    if (name) button.append(Object.assign(document.createElement("b"), { textContent: name }));
-    button.append(Object.assign(document.createElement("span"), { className: "acct", textContent: `@${contact.account}` }));
+    if (name) lines.append(Object.assign(document.createElement("b"), { textContent: name }));
+    lines.append(Object.assign(document.createElement("span"), { className: "acct", textContent: `@${contact.account}` }));
     button.addEventListener("click", () => answer(() => plugin.call("choose", { id, account: contact.account }), `The ${asking?.app ?? ""} app is given @${contact.account}.`));
     const item = document.createElement("li");
     item.append(button);
@@ -134,6 +210,7 @@ moreChoices.addEventListener("click", () => {
 
 /** Whether the account suggested is a contact already, as its watch said; undefined: not said yet. */
 let known: boolean | undefined;
+let knownPhoto = "";
 let stopKnown: Stop | undefined;
 let offeredName = false;
 
@@ -153,6 +230,7 @@ const show = () => {
                 return say(item.error ?? "", true);
             }
             known = !!item.data;
+            knownPhoto = item.data?.avatar || "";
             show();
         });
     }
@@ -180,12 +258,21 @@ const begin = (state: ClientPluginState) => {
 };
 
 add.addEventListener("click", () => {
-    if (words.answer === "add") answer(() => plugin.call("answer_suggestion", { id, add: true, nickname: nickname.value }), "They are one of your contacts.");
+    if (words.answer === "details" && plugin.cards && user && reviewed !== undefined && !held && !over) {
+        const revision = reviewed;
+        const owner = user;
+        answer(async () => {
+            await plugin.cards!.request(owner, {op: APPROVE, text: id, revision});
+            return null;
+        }, "The selected details were shared once.");
+    } else if (words.answer === "add") answer(() => plugin.call("answer_suggestion", { id, add: true, nickname: nickname.value }), "They are one of your contacts.");
+    else if (words.answer === "field") answer(() => plugin.call("answer_request", { id, allow: true }), "Only the selected contact field was shared.");
+    else if (words.answer === "trust") answer(() => plugin.call("answer_request", { id, allow: true }), `${asking?.app} may check contact membership.`);
     else if (words.answer === "resolve") answer(() => plugin.call("answer_request", { id, allow: true }), `The ${asking?.app ?? ""} app may look up names in your contacts.`);
 });
 skip.addEventListener("click", () => {
     if (words.answer === "add") answer(() => plugin.call("answer_suggestion", { id, add: false, nickname: "" }), "Nothing was added.");
-    else if (words.answer === "resolve") answer(() => plugin.call("answer_request", { id, allow: false }), "Not allowed. Nothing was kept.");
+    else if (words.answer === "resolve" || words.answer === "trust" || words.answer === "field" || words.answer === "details") answer(() => plugin.call("answer_request", { id, allow: false }), "Not allowed. Nothing was kept.");
     else if (words.answer === "pick") answer(() => plugin.call("choose", { id, account: "" }), "Nobody was chosen.");
 });
 nickname.addEventListener("keydown", (event) => {
@@ -193,6 +280,9 @@ nickname.addEventListener("keydown", (event) => {
 });
 
 let started = false;
+plugin.onSession(() => {
+    if (started && !over) decided("The session changed. Open the request again.");
+});
 plugin.onState((state) => {
     if (started || state.status === "starting") return;
     started = true;

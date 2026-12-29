@@ -1,8 +1,8 @@
 # Contacts
 
-Accounts you gave a name of your own, kept on this device.
+Contacts keeps your address book on the device. Choose **My card** to publish a name, biography or image to the chain. Private details, notes, blocks and app permissions stay local. The [private card guide](docs/Private-cards.md) explains which fields can be shared and how to revoke access.
 
-The client plugin stores your contacts on this device. The service answers account existence queries. It has no contact ledger.
+The service also hosts a public directory of application signing keys. Games and chat rooms can check a message against the account, application, chain and key version. A deployment with an independent key directory needs matching host support before it can use those keys here. Read [host requirements](docs/API.md#host-requirements) before enabling signing.
 
 ## Work in PsiDE
 
@@ -17,6 +17,7 @@ Install the [PsiSDK](https://github.com/gofractally/psisdk) matching [pside.lock
 
 ```sh
 psidk deps check .
+psidk test . --all
 psidk build . --profile release --out ../contacts-build
 psidk verify ../contacts-build
 ```

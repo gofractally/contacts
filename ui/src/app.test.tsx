@@ -19,8 +19,15 @@ const { afterEach, beforeEach, describe, expect, it } = suite("Contacts in Home"
 
 import { signIn, saveAs } from "../../tests/host";
 import { FakePlugin } from "./test/fake-plugin";
+import { devicePicker } from "./lib/device";
+import { exampleCard, vcard, cardFixture } from "./test/private";
+import { AVAILABLE, PARSE, SAVE, EXPORT, CLEAR, MINE, BLOCK, UNBLOCK, type Cards, type CardAction, type Details } from "./lib/private-card";
+import { TOGGLE, TEXT, STATUS, METRIC, type Edit, type LocalSettings, type Snapshot } from "./lib/settings";
 
 import { App, type Dock } from "./app";
+import { Face } from "./components/face";
+import { flushSync } from "react-dom";
+import "../../site/account-robots.js";
 
 // The account menu is the host's, not this app's.
 // The browser's part of "Save file".
@@ -58,7 +65,7 @@ const button = (label: string, within: ParentNode = document) =>
 const type = async (input: HTMLInputElement | null, value: string) => {
     expect(input).toBeTruthy();
     await act(async () => {
-        const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+        const set = Object.getOwnPropertyDescriptor(input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")!.set!;
         set.call(input, value);
         input!.dispatchEvent(new Event("input", { bubbles: true }));
     });
@@ -73,30 +80,20 @@ const menu = async (entry: string) => {
     await settle();
     await press(Array.from(document.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent?.trim() === entry));
 };
+// Reading File bytes completes on a browser task. A fixed number of React
+// turns can finish before WebKit delivers that task in the test iframe.
+async function waitForFile(done: () => boolean) {
+    const until = performance.now() + 4000;
+    while (!done() && performance.now() < until) {
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    }
+    expect(done()).toBe(true);
+}
 const choose = async (file: File) => {
     const input = find<HTMLInputElement>("file-input")!;
     Object.defineProperty(input, "files", { value: [file], configurable: true });
     await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
     await settle();
-};
-
-// File.text() can outlive the render turns used by press(). Wait for the
-// actual import result, including the rejection notice for an invalid file.
-const waitForImport = async (id: "brought-in" | "said") => {
-    if (find(id)) return;
-    await new Promise<void>((resolve, reject) => {
-        const observer = new MutationObserver(() => {
-            if (!find(id)) return;
-            observer.disconnect();
-            clearTimeout(timeout);
-            resolve();
-        });
-        const timeout = setTimeout(() => {
-            observer.disconnect();
-            reject(new Error("No import result for " + id + " in " + text().slice(-180)));
-        }, 5000);
-        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-    });
 };
 
 const alice = () =>
@@ -111,6 +108,62 @@ beforeEach(() => {
     signIn.mockClear();
 });
 afterEach(async () => { await act(async () => root?.unmount()); });
+
+describe("account images", () => {
+    const render = async (size:number, avatar:string, photo?:string) => {
+        await act(async () => root.render(<Face contact={{account:"bob",avatar}} size={size} photo={photo} />));
+    };
+    const art = (kind:string) => {
+        const css = find(kind)!.style.backgroundImage;
+        const prefix = "data:image/svg+xml,";
+        return decodeURIComponent(css.slice(css.indexOf(prefix)+prefix.length,css.lastIndexOf("%3E")+3));
+    };
+    it("draws the canonical robot and rim at both sizes without fetching untrusted pictures", async () => {
+        root = createRoot(document.body.appendChild(document.createElement("div")));
+        for (const size of [32,88]) {
+            await render(size,"https://pictures.invalid/someone");
+            expect(find("picture")).toBeNull();
+            expect(art("robot")).toBe(contactsPersonCoin("bob",size,false));
+            await render(size,"/avatar/bob","");
+            expect(find("picture")).toBeNull();
+            expect(art("robot")).toBe(contactsPersonCoin("bob",size,false));
+        }
+    });
+    it("binds a hashed photo to its account and keeps its rim and revision", async () => {
+        root = createRoot(document.body.appendChild(document.createElement("div")));
+        const account = "walkbtmxgk";
+        const raw = "/avatar/#jjrvopyredzqa?v=1428";
+        // Inspect the rendered attributes in the same turn. The isolated UI
+        // test browser rejects network images and then triggers onError.
+        const show = (avatar:string) => {
+            flushSync(() => root.render(<Face contact={{account,avatar}} size={88} />));
+        };
+        show(raw);
+        expect(find("picture")?.getAttribute("src")).toBe("/avatar/%23jjrvopyredzqa?v=1428");
+        expect(art("portrait")).toBe(contactsPersonCoin(account,88,true).replace(/<image [^>]*\/>/,""));
+        for (const other of ["/avatar/#ijrvopyredzqa?v=1428", "/avatar/bob", "/avatar/%23jjrvopyredzqa", raw+"#other"]) {
+            show(other);
+            expect(find("picture")).toBeNull();
+        }
+    });
+    it("keeps the full account rim around a local photo preview, with a fallback on image error", async () => {
+        root = createRoot(document.body.appendChild(document.createElement("div")));
+        const picture = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'], {type:"image/svg+xml"});
+        const preview = URL.createObjectURL(picture);
+        try {
+            // Read the attributes before the isolated test frame can reject a blob
+            // load. Dispatch the failure explicitly below to check the fallback.
+            flushSync(() => root.render(<Face contact={{account:"bob", avatar:"/avatar/bob"}} size={88} photo={preview} />));
+            const img = find<HTMLImageElement>("picture")!;
+            expect(img.src).toBe(preview);
+            expect(img.style.width).toBe("72.3%");
+            expect(art("portrait")).toBe(contactsPersonCoin("bob",88,true).replace(/<image [^>]*\/>/,""));
+            await act(async () => img.dispatchEvent(new Event("error")));
+            expect(find("picture")).toBeNull();
+            expect(art("robot")).toBe(contactsPersonCoin("bob",88,false));
+        } finally { URL.revokeObjectURL(preview); }
+    });
+});
 
 describe("the list", () => {
     it("draws the rows the plugin gives, in its order", async () => {
@@ -128,22 +181,35 @@ describe("the list", () => {
         expect(plugin.calls).toEqual([]);
         expect(find("not-live")).toBeNull();
         expect(rows()).toEqual(["carol", "bob", "dave"]);
-        expect(find("count")!.textContent).toBe("3 contacts · kept on this device only");
+        expect(find("count")!.textContent).toBe("3");
         expect(find("whoami")!.textContent).toBe("alice");
         // The user's nickname; the account and the name its profile gives; the profile's few words; the user's note.
-        expect(row("carol")!.textContent).toBe("Aunt Carol@carol · Carol JonesGardener.Your note: lives in Lyon");
+        expect(row("carol")!.textContent).toContain("Aunt Carol@carol");
+        expect(row("carol")!.textContent).not.toContain("lives in Lyon");
         // The picture: the path Profiles gave, asked for through this page's own host.
         images.disconnect();
-        expect(picture).toBe("/proxy/profiles/avatar/carol");
-        // No nickname and no profile: the account; no picture: the account's identicon.
-        expect(row("dave")!.textContent).toBe("dave@dave");
-        expect(row("bob")!.querySelector('[data-testid="identicon"]')).not.toBeNull();
+        expect(picture).toBe("/avatar/carol");
+        // No profile photo means a locally generated account robot.
+        expect(row("dave")!.textContent).toContain("dave");
+        expect(row("bob")!.querySelector('[data-testid="robot"]')).not.toBeNull();
         expect(row("bob")!.querySelector("img")).toBeNull();
     });
 
-    it("shows more while there are more", async () => {
+    // These are pagination checks. Avoid decoding hundreds of background
+    // SVGs in the isolated test frame. In WebKit that can stall later File
+    // reads. Keep the full Face component and DOM, including the inline art.
+    // The next test's beforeEach removes this test-only style.
+    function paginationFixture(count:number, digits:number) {
+        const style = document.createElement("style");
+        style.textContent = ".people .person-face {background-image:none !important}";
+        document.body.append(style);
         const plugin = new FakePlugin("alice");
-        for (let i = 0; i < 25; i++) plugin.has(`friend${String(i).padStart(2, "0")}`);
+        for (let i = 0; i < count; i++) plugin.has("friend" + String(i).padStart(digits, "0"));
+        return plugin;
+    }
+
+    it("shows more while there are more", async () => {
+        const plugin = paginationFixture(25, 2);
         await show(plugin);
         expect(rows()).toHaveLength(20);
         await press(find("show-more"));
@@ -155,8 +221,7 @@ describe("the list", () => {
     });
 
     it("watches a long list in as many windows as it takes, and draws it whole", async () => {
-        const plugin = new FakePlugin("alice");
-        for (let i = 0; i < 230; i++) plugin.has(`friend${String(i).padStart(3, "0")}`);
+        const plugin = paginationFixture(230, 3);
         await show(plugin);
         for (let i = 0; i < 10; i++) await press(find("show-more"));
         expect(plugin.open()).toEqual(["list 0 200 null", "list 200 20 null"]);
@@ -182,8 +247,8 @@ describe("the list", () => {
         plugin.list[0].display_name = "Carol J.";
         await pushed(plugin);
         expect(rows()).toEqual(["carol", "bob", "dave", "erin"]);
-        expect(find("count")!.textContent).toBe("4 contacts · kept on this device only");
-        expect(row("carol")!.textContent).toContain("Carol J.");
+        expect(find("count")!.textContent).toBe("4");
+        expect(row("carol")!.textContent).toContain("Aunt Carol");
         expect([plugin.opened, plugin.calls]).toEqual([["list 0 20 null"], []]);
     });
 
@@ -193,7 +258,7 @@ describe("the list", () => {
         expect(find("not-live")).toBeNull();
         plugin.followed = false;
         await pushed(plugin);
-        expect(find("not-live")!.textContent).toBe("Not live");
+        expect(find("not-live")!.textContent).toBe("Updates paused");
         expect(rows()).toEqual(["carol", "bob", "dave"]);
         plugin.followed = true;
         await pushed(plugin);
@@ -238,18 +303,20 @@ describe("the list", () => {
         await press(button("Add"));
         expect(plugin.made("add")).toHaveLength(1);
         expect(find("add-form")).toBeNull();
-        expect([rows(), find("count")!.textContent]).toEqual([["carol", "bob", "dave"], "3 contacts · kept on this device only"]);
+        expect([rows(), find("count")!.textContent]).toEqual([["carol", "bob", "dave"], "3"]);
         await pushed(plugin);
-        expect([rows(), find("count")!.textContent]).toEqual([["carol", "bob", "dave", "erin"], "4 contacts · kept on this device only"]);
+        expect([rows(), find("count")!.textContent]).toEqual([["carol", "bob", "dave", "erin"], "4"]);
         // Changed.
         await press(row("bob"));
+        await press(find("edit-contact"));
         await type(field("contact-called"), "Bobby");
-        await press(button("Save"));
+        await press(button("Done"));
         expect(row("bob")!.textContent).toContain("Buddy");
         await pushed(plugin);
         expect(row("bob")!.textContent).toContain("Bobby");
         // Removed.
         await press(row("dave"));
+        await press(find("edit-contact"));
         await press(button("Remove"));
         await press(button("Remove", find("remove-confirm")!));
         expect(plugin.made("remove")).toEqual([{ account: "dave" }]);
@@ -257,14 +324,14 @@ describe("the list", () => {
         await pushed(plugin);
         expect(rows()).not.toContain("dave");
         // Names from Profiles.
-        await press(button("Show them"));
+        await press(button("Show profile names and photos"));
         expect(plugin.made("show_profiles")).toEqual([{ on: true }]);
-        expect(find("profiles-line")!.textContent).toContain("Show each person's profile");
+        expect(find("profiles-line")!.textContent).toContain("Show profile names and photos");
         await pushed(plugin);
-        expect(find("profiles-line")!.textContent).toContain("People are shown as their profiles say, from Profiles.");
+        expect(find("profiles-line")!.textContent).toContain("Hide profile names and photos");
         // An app's permission taken back.
-        await menu("Apps that may look up names");
-        await press(button("Take it back"));
+        await menu("App permissions");
+        await press(button("Revoke"));
         expect(plugin.made("revoke")).toEqual([{ app: "market" }]);
         expect(document.querySelector('[data-testid="app-row"]')).not.toBeNull();
         await pushed(plugin);
@@ -288,23 +355,22 @@ describe("the list", () => {
     it("says where names and pictures come from, and turns them on and off", async () => {
         const plugin = alice();
         await show(plugin);
-        expect(find("profiles-line")!.textContent).toContain("Show each person's profile (name, picture, a few words)?");
-        await press(button("Show them"));
+        expect(find("profiles-line")!.textContent).toContain("Show profile names and photos");
+        await press(button("Show profile names and photos"));
         expect(plugin.made("show_profiles")).toEqual([{ on: true }]);
-        expect(find("profiles-line")!.textContent).toContain("People are shown as their profiles say, from Profiles.");
-        await press(button("Stop showing them"));
+        expect(find("profiles-line")!.textContent).toContain("Hide profile names and photos");
+        await press(button("Hide profile names and photos"));
         expect(plugin.made("show_profiles")).toEqual([{ on: true }, { on: false }]);
         plugin.profilesOn = true;
         plugin.profilesRefused = true;
         await pushed(plugin);
-        expect(find("profiles-line")!.textContent).toContain("Profiles has not let Contacts read people's profiles yet.");
-        expect(find("profiles-line")!.querySelector("a")!.textContent).toBe("Go to Profiles");
-        expect(find("profiles-line")!.querySelector("a")!.href).toContain("//profiles.");
+        expect(find("profiles-line")!.textContent).toContain("Public cards couldn’t be reached.");
+        expect(find("profiles-line")!.querySelector("a")).toBeNull();
     });
 });
 
 describe("in the dock", () => {
-    it("draws no header of its own, and asks the dock for Profiles", async () => {
+    it("draws no header or permission prompt and retries public reads within Contacts", async () => {
         const opened: string[] = [];
         const plugin = alice();
         plugin.profilesOn = true;
@@ -313,9 +379,9 @@ describe("in the dock", () => {
         expect(document.querySelector("header")).toBeNull();
         expect(find("whoami")).toBeNull();
         expect(rows()).toEqual(["carol", "bob", "dave"]);
-        await press(find("profiles-line")!.querySelector("a"));
-        expect(opened).toEqual(["profiles/"]);
-        // Profiles had not let Contacts read: the page asked once by itself (so that Profiles' question can come up), and no more.
+        expect(plugin.made("show_profiles")).toEqual([]);
+        await press(find("ask-profiles"));
+        expect(opened).toEqual([]);
         expect(plugin.made("show_profiles")).toEqual([{ on: true }]);
         plugin.has("erin");
         await pushed(plugin);
@@ -333,11 +399,10 @@ describe("nobody yet", () => {
     it("shows the empty list when the plugin counts no contacts", async () => {
         const plugin = new FakePlugin("alice");
         await show(plugin);
-        expect(text()).toContain("You have no contacts yet.");
-        expect(text()).toContain("Your contacts are kept on this device only.");
-        expect(text()).toContain("Contacts you kept with the old Profiles page are not carried over. Add them again here.");
+        expect(text()).toContain("No contacts yet");
+        expect(text()).toContain("Your contacts stay private");
         expect(find("find")).toBeNull();
-        await press(button("Bring in a saved list"));
+        await press(button("Import contacts"));
         expect(find("bring-in-form")).toBeTruthy();
     });
 
@@ -384,10 +449,10 @@ describe("add, change, remove", () => {
         await settle();
         expect(find("add-form")).toBeNull();
         await press(row("bob"));
-        expect(find("change-form")).not.toBeNull();
+        expect(find("contact-card")).not.toBeNull();
         await act(async () => plugin.release());
         await settle();
-        expect(find("change-form")).not.toBeNull();
+        expect(find("contact-card")).not.toBeNull();
         expect(find("account")!.textContent).toBe("bob");
     });
 
@@ -408,16 +473,18 @@ describe("add, change, remove", () => {
         await press(row("bob"));
         // (Nothing is asked for it: the row is what the list's watch said.)
         expect([plugin.calls, plugin.opened]).toEqual([[], ["list 0 20 null"]]);
-        expect(text()).toContain("Change a contact");
+        expect(find("contact-card")).toBeTruthy();
+        expect(field("contact-called")).toBeNull();
+        await press(find("edit-contact"));
         expect(find("account")!.textContent).toBe("bob");
         expect(field("contact-called")!.value).toBe("Buddy");
         expect(field("note")!.value).toBe("owes me lunch");
         expect(text()).toContain("Added on 4 December 2026");
         await type(field("contact-called"), "Aunt Carol");
-        await press(button("Save"));
+        await press(button("Done"));
         expect(find("said")!.textContent).toBe("You already call carol “Aunt Carol”. A nickname is one contact's.");
         await type(field("contact-called"), "Bobby");
-        await press(button("Save"));
+        await press(button("Done"));
         expect(plugin.made("edit")).toEqual([
             { account: "bob", nickname: "Aunt Carol", note: "owes me lunch" },
             { account: "bob", nickname: "Bobby", note: "owes me lunch" },
@@ -433,7 +500,9 @@ describe("add, change, remove", () => {
         // That one contact is watched until it was said, and no longer.
         expect([plugin.opened.includes("contact bob"), plugin.open()]).toEqual([true, ["list 0 20 null"]]);
         expect(plugin.calls).toEqual([]);
-        expect(text()).toContain("Change a contact");
+        expect(find("contact-card")).toBeTruthy();
+        expect(field("contact-called")).toBeNull();
+        await press(find("edit-contact"));
         expect(field("contact-called")!.value).toBe("Buddy");
         expect(window.location.search).toBe("");
         await act(async () => root.unmount());
@@ -448,6 +517,7 @@ describe("add, change, remove", () => {
         const plugin = alice();
         await show(plugin);
         await press(row("bob"));
+        await press(find("edit-contact"));
         await press(button("Remove"));
         expect(text()).toContain("Remove bob from your contacts?");
         expect(plugin.made("remove")).toEqual([]);
@@ -464,9 +534,9 @@ describe("saving the list and bringing it in", () => {
     it("hands the plugin's text to the browser as contacts.json", async () => {
         const plugin = alice();
         await show(plugin);
-        await menu("Save my contacts as a file");
+        await menu("Export contacts");
         expect(text()).toContain("Anyone who has the file can read your contacts' names and notes.");
-        await press(button("Save file"));
+        await press(button("Export"));
         expect(plugin.made("export_list")).toEqual([{}]);
         expect(saveAs.mock.calls).toEqual([["contacts.json", await plugin.call("export_list", {})]]);
     });
@@ -485,15 +555,15 @@ describe("saving the list and bringing it in", () => {
             ],
         };
         await show(plugin);
-        await menu("Bring in a saved list");
+        await menu("Import contacts");
         await choose(new File(["the text"], "contacts.json"));
         expect(find("file-name")!.textContent).toBe("contacts.json");
         await press(find("use-file"));
-        await press(button("Bring in"));
-        await waitForImport("brought-in");
+        await press(button("Import"));
+        await waitForFile(() => !!find("brought-in") || !!find("said"));
         expect(plugin.made("import_list")).toEqual([{ text: "the text", replace: true }]);
-        expect(text()).toContain("Brought in");
-        expect(text()).toContain("12 added, 3 you already had, 2 left out.");
+        expect(text()).toContain("Import Complete");
+        expect(text()).toContain("12 added, 3 kept, 2 skipped.");
         expect(Array.from(document.querySelectorAll('[data-testid="left-out"]'), (el) => el.textContent)).toEqual([
             "oldfriendThere is no account named oldfriend on this network.",
             "erinYou already call bob “Buddy”. A nickname is one contact's.",
@@ -505,28 +575,428 @@ describe("saving the list and bringing it in", () => {
     it("keeps mine unless asked, and shows the plugin's sentence for a file that is not a list", async () => {
         const plugin = alice();
         await show(plugin);
-        await menu("Bring in a saved list");
+        await menu("Import contacts");
         await choose(new File(["{"], "notes.txt"));
-        await press(button("Bring in"));
-        await waitForImport("said");
+        await press(button("Import"));
+        await waitForFile(() => !!find("brought-in") || !!find("said"));
         expect(plugin.made("import_list")).toEqual([{ text: "{", replace: false }]);
         expect(find("said")!.textContent).toBe("That text is cut off or was changed: it cannot be read as a list of contacts.");
         expect(find("brought-in")).toBeNull();
     });
 });
 
+describe("one person's device details", () => {
+    it("permits only a user gesture from a supported secure top-level document", async () => {
+        const requests: unknown[] = [];
+        const who = {name: ["Test Person"], email: ["person@example.test"]};
+        const owner = {} as Window & typeof globalThis;
+        const contacts = {
+            getProperties: async () => ["name","email","icon"],
+            select: async (...args: unknown[]) => { requests.push(args); return [who]; },
+        };
+        const context = {isSecureContext:true, top:owner, self:owner, navigator:{contacts}};
+        expect(await devicePicker({...context, top:null})).toBeUndefined();
+        expect(await devicePicker({...context, isSecureContext:false})).toBeUndefined();
+        expect(await devicePicker({...context, navigator:{}})).toBeUndefined();
+        const pick = await devicePicker(context);
+        expect(requests).toEqual([]);
+        expect(await pick?.()).toEqual(who);
+        expect(requests).toEqual([[["name","email"],{multiple:false}]]);
+    });
+});
+
+describe("Blocked", () => {
+    it("maintains an independent list and a private reason without creating or editing a contact", async () => {
+        const calls: CardAction[] = [];
+        let all!: (values:string[]) => void;
+        let one!: (data:Details) => void;
+        let current: Details = {available:false,revision:0n,text:"",more:false,cards:[]};
+        const cards: Cards = {
+            ...cardFixture().api,
+            blocked(_, update) {
+                all = update;
+                all([]);
+                return () => {};
+            },
+            watchBlock(_, account, update) {
+                expect(account).toBe("eve");
+                one = update;
+                update(current);
+                return () => {};
+            },
+            async request(_, action) {
+                calls.push(action);
+                current = {...current, available:action.op === BLOCK, text:action.text || "", revision:current.revision + 1n};
+                all(current.available ? ["eve"] : []);
+                one(current);
+                return current;
+            },
+        };
+        const plugin = Object.assign(new FakePlugin("alice"), {cards});
+        await show(plugin);
+        await press(find("open-blocked"));
+        await type(field("block-who"), "alice");
+        expect(button("Review")?.disabled).toBe(true);
+        await type(field("block-who"), "@eve");
+        await press(button("Review"));
+        const reason = async (value:string) => {
+            const input = document.getElementById("block-why") as HTMLTextAreaElement;
+            await act(async () => {
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input,value);
+                input.dispatchEvent(new Event("input",{bubbles:true}));
+            });
+            await settle();
+        };
+        await reason("é".repeat(141));
+        expect(button("Block account")?.disabled).toBe(true);
+        await reason("Private reason");
+        await press(button("Block account"));
+        await press(button("Blocked list"));
+        expect(text()).not.toContain("Private reason");
+        await press(find("blocked-account"));
+        expect(field("block-why")!.value).toBe("Private reason");
+        await reason("Updated");
+        await press(button("Save reason"));
+        await press(button("Unblock"));
+        await press(button("Blocked list"));
+        expect(find("blocked-account")).toBeNull();
+        expect(calls).toEqual([
+            {account:"eve", op:BLOCK, text:"Private reason", revision:0n},
+            {account:"eve", op:BLOCK, text:"Updated", revision:1n},
+            {account:"eve", op:UNBLOCK, revision:2n},
+        ]);
+        expect(plugin.calls).toEqual([]);
+        expect(plugin.list).toEqual([]);
+    });
+});
+
+describe("private contact details", () => {
+    it("stages a vCard locally, saves against the reviewed revision and confirms exports and deletion", async () => {
+        const details = cardFixture();
+        await show(Object.assign(alice(), {cards: details.api}));
+        await press(row("bob"));
+        expect(details.sessions).toEqual([]);
+        await press(find("open-private"));
+        expect(details.sessions).toEqual(["alice/bob"]);
+        expect(details.calls).toEqual([{op: AVAILABLE}]);
+        const upload = find<HTMLInputElement>("vcard-input")!;
+        Object.defineProperty(upload, "files", {value:[new File([vcard],"contact.vcf")], configurable:true});
+        await act(async () => upload.dispatchEvent(new Event("change",{bubbles:true})));
+        await waitForFile(() => !!field("device-part-0")?.value);
+        expect(details.calls.at(-1)).toEqual({op:PARSE, text:vcard});
+        expect(field("device-part-0")!.value).toBe(exampleCard.name);
+        expect(button("Export vCard")).toBeUndefined();
+        await type(field("device-part-1"), "local@example.test");
+        await press(button("Save private details"));
+        expect(details.calls.at(-1)).toMatchObject({op:SAVE, account:"bob", revision:4294967300n,
+            card:{name:exampleCard.name, email:"local@example.test", os_id:""}});
+        await press(button("Export vCard"));
+        expect(saveAs.mock.calls).toEqual([]);
+        await press(button("Download vCard"));
+        expect(details.calls.at(-1)).toEqual({op:EXPORT,account:"bob",revision:4294967301n});
+        expect(saveAs.mock.calls).toEqual([["contact.vcf",vcard,"text/vcard;charset=utf-8"]]);
+        await press(button("Clear"));
+        await press(button("Clear details"));
+        expect(details.calls.at(-1)).toEqual({op:CLEAR,account:"bob",revision:4294967301n});
+        expect(field("device-part-0")!.value).toBe("");
+        await press(button("Back to card"));
+        expect(details.sessions).toEqual(["alice/bob","closed"]);
+    });
+
+    it("stages a simulated personal device card and requires an explicit save to link or unlink", async () => {
+        const details = cardFixture();
+        await show(Object.assign(new FakePlugin("alice"), {cards:details.api}));
+        await press(find("my-card"));
+        expect(details.sessions).toEqual([]);
+        await press(find("open-private"));
+        expect(details.sessions).toEqual(["alice/alice"]);
+        await press(button("Use Mac My Card"));
+        expect(details.calls.map(req => req.op)).toEqual([AVAILABLE,MINE]);
+        expect(field("device-part-1")!.value).toBe(exampleCard.email);
+        expect(text()).not.toContain(exampleCard.os_id);
+        await press(button("Save private details"));
+        expect(details.calls.at(-1)).toMatchObject({op:SAVE,account:"alice",card:exampleCard});
+        await press(button("Refresh from Mac"));
+        expect(field("device-part-4")!.value).toBe("New City");
+        await press(button("Unlink"));
+        await press(button("Save private details"));
+        expect(details.calls.at(-1)).toMatchObject({op:SAVE,account:"alice",card:{os_id:"",city:"New City"}});
+        await type(field("device-part-2"),"555-0123");
+        await act(async () => details.push(exampleCard));
+        expect(button("Save private details")!.disabled).toBe(true);
+        await press(button("Reload details"));
+        expect(field("device-part-2")!.value).toBe(exampleCard.phone);
+    });
+
+    it("asks only for an explicit search and imports a single selected Mac result into a saved account draft", async () => {
+        const details = cardFixture();
+        await show(Object.assign(alice(), {cards:details.api}));
+        await press(row("bob"));
+        await press(find("open-private"));
+        expect(button("Use Mac My Card")).toBeUndefined();
+        await type(field("device-query"), "Person");
+        expect(details.calls).toEqual([{op:AVAILABLE}]);
+        await press(button("Search Mac"));
+        expect(field("device-part-0")!.value).toBe("");
+        await press(document.querySelector(".device-options > button"));
+        expect(field("device-part-0")!.value).toBe(exampleCard.name);
+        await press(button("Discard draft"));
+        expect(field("device-part-0")!.value).toBe("");
+        expect(details.calls).toHaveLength(2);
+    });
+});
+
+describe("My card", () => {
+    it("pins the signed-in account once, separates public and local details, and stays in Contacts", async () => {
+        const plugin = alice().has("alice", "Only me", "Never publish", { display_name: "Alice Smith", bio: "Painter" });
+        const opened: string[] = [];
+        await show(plugin, { framed: true, ready: Promise.resolve({}), open: (app, path) => opened.push(app + path) });
+        expect(rows()).not.toContain("alice");
+        await press(find("my-card"));
+        expect(plugin.open()).toContain("contact alice");
+        expect(find("self-card")!.textContent).toContain("Alice Smith");
+        expect(find("self-card")!.textContent).toContain("Painter");
+        expect(find("self-card")!.textContent).not.toContain("Never publish");
+        expect(opened).toEqual([]);
+        await press(button("Edit local nickname and note"));
+        expect(field("contact-called")!.value).toBe("Only me");
+        expect(plugin.open()).not.toContain("contact alice");
+        expect(plugin.calls).toEqual([]);
+    });
+
+    it("does not require a contact record or a grant for the account's own card", async () => {
+        const plugin = new FakePlugin("alice");
+        await show(plugin);
+        await press(find("my-card"));
+        expect(find("self-card")!.textContent).toContain("@alice");
+        expect(button("Edit public profile")).toBeUndefined();
+        expect(button("Edit local nickname and note")).toBeUndefined();
+        expect(plugin.calls).toEqual([]);
+    });
+});
+
+describe("local app settings", () => {
+    it("watches only the selected provider, renders its live value and rejects stale drafts", async () => {
+        const watched: string[] = [];
+        const saved: Edit[] = [];
+        const defaults = { help: "", choices: [], min: 0, max: 8, step: 1 };
+        let update!: (s: Snapshot) => void;
+        const state = (revision: bigint, muted: boolean) => ({ revision, values: [
+            { id: 1, inherited: !muted, number: muted ? 1 : 0, text: "" },
+            { id: 2, inherited: true, number: 0, text: "" },
+            { id: 3, inherited: false, number: 0, text: "Last active today" },
+        ] });
+        const changes: [string, string, boolean][] = [];
+        const settings: LocalSettings = {
+            providers: async () => ["garden", "lodge"],
+            info: async (_,app) => ({name:"🧑🏽‍🌾 Journal",blockChecks:app === "garden"}),
+            inventory(_,next) { next(["garden","lodge"]); return () => {}; },
+            access: async () => false,
+            allow: async (owner,app,grant,blockChecks) => {
+                expect(blockChecks).toBe(grant && app === "garden");
+                changes.push([owner,app,grant]);
+                return grant;
+            },
+            schema: async () => ({ version: 1, fields: [
+                { ...defaults, kind: TOGGLE, label: "Muted", id: 1 },
+                { ...defaults, kind: TEXT, label: "Label", id: 2 },
+                { ...defaults, kind: STATUS, label: "Activity", id: 3 },
+            ] }),
+            watch(owner, app, account, next) {
+                watched.push([owner, app, account].join(" "));
+                update = next;
+                next(state(2n, false));
+                return () => { watched.push("closed " + app); };
+            },
+            save: async (_owner, _app, edit) => { saved.push(edit); },
+        };
+        const plugin = Object.assign(alice(), { settings });
+        await show(plugin);
+        await press(row("bob"));
+        expect(find("note")!.textContent).toBe("owes me lunch");
+        await press(find("open-settings"));
+        expect(watched).toEqual([]);
+        const expand = (app:string) => press(document.querySelector(`[data-app="${app}"] > button`));
+        const badge = (app:string) => document.querySelector<HTMLElement>(`[data-app="${app}"] .provider-letter`)!;
+        expect(badge("garden").textContent).toBe("🧑🏽‍🌾");
+        expect(badge("garden").dataset.tone).not.toBe(badge("lodge").dataset.tone);
+        expect(find("contact-settings")!.textContent).toContain("@garden");
+        expect(find("contact-settings")!.textContent).toContain("@lodge");
+        await expand("garden");
+        expect(watched).toEqual([]);
+        expect(find("contact-settings")!.textContent).toContain("garden");
+        expect(find("contact-settings")!.textContent).toContain("contact list, notes and addresses stay private");
+        expect(find("contact-settings")!.textContent).toContain("whether an account is blocked");
+        expect(find("contact-settings")!.textContent).not.toContain("Open another app");
+        await press(button("Cancel"));
+        expect(changes).toEqual([]);
+        await expand("garden");
+        await press(button("Allow card access"));
+        expect(watched).toEqual(["alice garden bob"]);
+        expect(find("contact-settings")!.textContent).toContain("Last active today");
+        const toggle = () => document.querySelector('[role="switch"]')!;
+        await press(toggle());
+        expect(saved).toEqual([{ account: "bob", revision: 2n, value: { id: 1, number: 1, inherited: false, text: "" } }]);
+        expect(toggle().getAttribute("aria-checked")).toBe("false");
+        await act(async () => update(state(3n, true)));
+        expect(toggle().getAttribute("aria-checked")).toBe("true");
+        await press(button("Restore default"));
+        expect(saved[1]).toEqual({ account: "bob", revision: 3n, value: { id: 1, number: 0, inherited: true, text: "" } });
+        await type(document.querySelector('[data-field="2"] input'), "Friends");
+        await act(async () => update(state(4n, false)));
+        expect(button("Save setting")).toBeUndefined();
+        await press(button("Reload field"));
+        await expand("lodge");
+        expect(watched).toEqual(["alice garden bob","closed garden"]);
+        await press(button("Allow card access"));
+        await press(button("Revoke card access"));
+        expect(document.querySelector('[role="switch"]')).toBeNull();
+        expect(find("contact-settings")!.textContent).not.toContain("Last active today");
+        expect(changes).toEqual([["alice","garden",true],["alice","lodge",true],["alice","lodge",false]]);
+        await press(button("Details"));
+        expect(watched).toEqual(["alice garden bob", "closed garden", "alice lodge bob", "closed lodge"]);
+        expect(find("note")!.textContent).toBe("owes me lunch");
+        expect(saved).toHaveLength(2);
+        expect(plugin.calls).toEqual([]);
+    });
+
+    it("shows only approved read-only annotations, opens the matching app, and clears data on revocation or failure", async () => {
+        const plugin = alice();
+        const allow = (app:string) => ({app:app+"/annotate", what:"annotate", since:1796212800});
+        plugin.granted = [
+            allow("orchard"), allow("revoked"),
+            {app:"lodge/trust",what:"trust",since:1796212800},
+        ];
+        plugin.granted.push(allow("removed"));
+        let inventory!:(apps:string[])=>void;
+        const observed: string[] = [];
+        const checks: string[] = [];
+        const requested: string[] = [];
+        const spec = {help:"", choices:[], min:0, max:100, step:1};
+        let end!: (e:unknown) => void;
+        let push!: (item:Snapshot) => void;
+        const snapshot = (count:number): Snapshot => ({revision:1n,values:[
+            {id:1, text:"Personal configuration", number:0, inherited:false},
+            {id:2, text:"Local status", number:0, inherited:true},
+            {id:3, text:"", number:count, inherited:true},
+        ]});
+        const settings: LocalSettings = {
+            providers: async () => ["lodge","orchard","revoked"],
+            info: async (_,app) => {requested.push(app);return {name:app,blockChecks:false};},
+            inventory(_,next) {inventory=next; next(["lodge","orchard","revoked"]); return () => {};},
+            access: async (_, app) => { checks.push(app); return app === "orchard"; },
+            allow: async () => {throw Error("Unexpected access request");},
+            schema: async () => ({version:1, fields:[
+                {...spec, id:1,kind:TEXT, label:"Private"},
+                {...spec, id:2,kind:STATUS, label:"Activity"},
+                {...spec, id:3,kind:METRIC, label:"Visits"},
+            ]}),
+            watch(owner, app, account, next, fail) {
+                observed.push([owner,app,account].join(" "));
+                end = fail;
+                push = next;
+                next(snapshot(7));
+                return () => { observed.push("closed"); };
+            },
+            save: async () => {throw Error("Unexpected edit");},
+        };
+        await show(Object.assign(plugin,{settings}));
+        expect(observed).toEqual([]);
+        await press(row("bob"));
+        expect(checks).toEqual(["orchard","revoked"]);
+        expect(requested).toEqual(["orchard","revoked"]);
+        expect(observed).toEqual(["alice orchard bob"]);
+        const summary = () => document.querySelector('[data-provider="orchard"]');
+        expect(summary()!.textContent).toContain("Local status");
+        expect(summary()!.textContent).toContain("Visits7");
+        expect(summary()!.textContent).not.toContain("Personal configuration");
+        await act(async () => push(snapshot(42)));
+        expect(summary()!.textContent).toContain("Visits42");
+        expect(find("note")!.textContent).toBe("owes me lunch");
+        await press(summary());
+        expect(document.querySelector('[data-app="orchard"] [aria-expanded=true]')).toBeTruthy();
+        expect(button("Revoke card access")).toBeTruthy();
+        await press(button("Details"));
+        expect(find("note")!.textContent).toBe("owes me lunch");
+        expect(summary()).toBeTruthy();
+        plugin.granted = [];
+        await pushed(plugin);
+        expect(summary()).toBeNull();
+        plugin.granted = [allow("orchard")];
+        await pushed(plugin);
+        expect(summary()).toBeTruthy();
+        await act(async () => inventory(["lodge"]));
+        await settle();
+        expect(summary()).toBeNull();
+        expect(checks).not.toContain("removed");
+        await act(async () => inventory(["orchard"]));
+        await settle();
+        expect(summary()).toBeTruthy();
+        await act(async () => end(Error("Unavailable")));
+        expect(summary()).toBeNull();
+        await act(async () => push(snapshot(15)));
+        expect(summary()).toBeNull();
+        expect(find("note")!.textContent).toBe("owes me lunch");
+    });
+
+    it("lets the user revoke annotation access without touching membership", async () => {
+        const plugin = alice();
+        plugin.granted = [
+            {app:"garden/annotate",what:"annotate-blocks",since:1796212800},
+            {app:"garden/trust",what:"trust",since:1796212800},
+        ];
+        await show(plugin);
+        await menu("App permissions");
+        const grant = document.querySelector('[data-app="garden/annotate"]')!;
+        expect(grant.textContent).toContain("garden · See whose cards you open and check if someone is blocked");
+        await press(button("Revoke", grant));
+        expect(plugin.made("revoke")).toEqual([{app:"garden/annotate"}]);
+        expect(find("apps")!.textContent).toContain("garden · Check if someone is a contact");
+    });
+
+    it("labels membership permission by app and revokes only that permission", async () => {
+        const plugin = alice().allows("lodge");
+        plugin.granted.push({app:"garden/trust", what:"trust", since:1796212800});
+        await show(plugin);
+        await menu("App permissions");
+        const grant = document.querySelector('[data-app="garden/trust"]')!;
+        expect(grant.textContent).toContain("garden · Check if someone is a contact");
+        await press(button("Revoke", grant));
+        expect(plugin.made("revoke")).toEqual([{app:"garden/trust"}]);
+        expect(find("apps")!.textContent).toContain("lodge · Look up names");
+    });
+
+    it("lets the user revoke the exact field that was shared", async () => {
+        const plugin = alice();
+        const app = "shop/field/bob/note";
+        plugin.granted.push({ app, what: "field", since: 1796212800 });
+        await show(plugin);
+        await menu("App permissions");
+        expect(find("apps")!.textContent).toContain("shop · @bob · private note");
+        await press(button("Revoke"));
+        expect(plugin.made("revoke")).toEqual([{ app }]);
+    });
+});
+
 describe("apps that may look up names", () => {
+    it("allows revocation even when the last contact was removed", async () => {
+        const plugin = new FakePlugin("alice").allows("market");
+        await show(plugin);
+        await press(button("App permissions"));
+        await press(button("Revoke"));
+        expect(plugin.made("revoke")).toEqual([{ app: "market" }]);
+    });
     it("lists them and takes a permission back", async () => {
         const plugin = alice().allows("market");
         await show(plugin);
-        await menu("Apps that may look up names");
+        await menu("App permissions");
         expect(plugin.open()).toEqual(["list 0 20 null", "permissions"]);
-        expect(find("apps")!.textContent).toContain("Apps that may look up names in your contacts");
-        expect(document.querySelector('[data-testid="app-row"]')!.textContent).toBe("marketsince 2 December 2026Take it back");
-        await press(button("Take it back"));
+        expect(find("apps")!.textContent).toContain("App permissions");
+        expect(document.querySelector('[data-testid="app-row"]')!.textContent).toBe("market · Look up namesSince 2 December 2026Revoke");
+        await press(button("Revoke"));
         expect(plugin.made("revoke")).toEqual([{ app: "market" }]);
         // Gone when the watch says so; and the watch is let go of with the sheet.
         expect(document.querySelector('[data-testid="app-row"]')).toBeNull();
-        expect(text()).toContain("An app that is not here is asked about the first time it wants to.");
+        expect(text()).toContain("No apps have permission yet.");
     });
 });

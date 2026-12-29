@@ -1,15 +1,10 @@
-//! The host the Contacts plugin's tests play: the plugin's persistent
-//! tables, the one query the plugin makes of its own service (does an
-//! account exist), PROFILES' PLUGIN (its live query, answered by Profiles'
-//! own schema over what the test says Profiles has; and its
-//! `request_permission`), and what the plugin sent its views and the
-//! client. No node and no broker.
+//! A synthetic Contacts service and client host. The only public data comes
+//! from Contacts' query responses and events. No network or address book.
 #![allow(dead_code)]
 
 use contacts_client_plugin::__dispatcher as plugin;
 use contacts_client_plugin::api::{Imported, Outcome};
-use profiles_client_plugin::picture;
-use profiles_client_plugin::query as profiles_query;
+use psibase_client_plugin::host::{Action, Applied, Update};
 use psibase_client_plugin::envelope::{Envelope, CANCEL, ERROR, HOST, NEXT, OK, VIEWS};
 use psibase_client_plugin::host::api::args;
 use psibase_client_plugin::live::Live;
@@ -19,17 +14,6 @@ use psibase_client_plugin::store::Store;
 use std::collections::BTreeMap;
 
 pub const VIEW: &str = "contacts/view";
-
-/// What the user decided, in Profiles, about Contacts reading profiles.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Profiles {
-    /// Nothing yet, and Contacts has not asked.
-    Undecided,
-    /// Contacts asked; the request waits there.
-    Asked,
-    Allows,
-    Declined,
-}
 
 /// A contact as the view's live query says it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
@@ -83,23 +67,28 @@ pub const PERMISSIONS: &str = "{ permissions { app what since } }";
 
 pub struct Host {
     pub store: Store,
+    // Opaque test handles only. Tests of the real vault run in the platform.
+    pub vault: Vec<(String, Vec<u8>)>,
+    pub locked: bool,
+    pub block_access: bool,
+    pub device: Vec<contacts_client_plugin::api::cards::DeviceCard>,
+    pub device_ops: Vec<u8>,
     /// The accounts of the network.
     pub accounts: Vec<String>,
-    /// What the user decided in Profiles about Contacts.
-    pub profiles: Profiles,
-    /// Whether Profiles says its answers are kept current.
-    pub profiles_followed: bool,
-    /// The block Profiles' answers are as of.
+    pub public: BTreeMap<String, (String, String, bool)>,
+    pub provider: String,
+    pub subscriptions: Vec<u64>,
+    pub changed: Option<String>,
     pub profiles_block: u32,
-    /// The live queries the plugin has open on Profiles' plugin: (request, query).
-    pub profile_queries: Vec<(u64, Vec<u8>)>,
-    /// How many live queries the plugin opened on Profiles' plugin, ever,
-    /// and how many accounts each named.
     pub profile_opens: Vec<usize>,
-    /// How often the plugin asked Profiles for the permission in so many words.
-    pub permission_asks: usize,
-    /// Every other request to Profiles' plugin, by method: none is made.
     pub profile_calls: Vec<String>,
+    pub submitted: Vec<Vec<Action>>,
+    pub refuse_submit: bool,
+    pub incomplete: bool,
+    pub checked: Vec<Vec<u8>>,
+    pub verdict: u8,
+    pub moderated: Vec<String>,
+    pub moderation_action: u8,
     /// The queries the plugin had the host make of its service.
     pub queries: Vec<String>,
     /// `present` and `dismiss` as they came: (method, route or "", request id).
@@ -137,17 +126,29 @@ impl Host {
         broker::reset();
         let mut host = Host {
             store,
+            vault: Vec::new(),
+            locked: false,
+            block_access: false,
+            device: Vec::new(),
+            device_ops: Vec::new(),
             accounts: ["alice", "bob", "carol", "dave", "erin", "shop"]
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
-            profiles: Profiles::Undecided,
-            profiles_followed: true,
+            public: BTreeMap::new(),
+            provider: String::new(),
+            subscriptions: Vec::new(),
+            changed: None,
             profiles_block: 40,
-            profile_queries: Vec::new(),
             profile_opens: Vec::new(),
-            permission_asks: 0,
             profile_calls: Vec::new(),
+            submitted: Vec::new(),
+            refuse_submit: false,
+            incomplete: false,
+            checked: Vec::new(),
+            verdict: 1,
+            moderated: Vec::new(),
+            moderation_action: 0,
             queries: Vec::new(),
             told: Vec::new(),
             events: Vec::new(),
@@ -178,100 +179,73 @@ impl Host {
         format!("{{\"data\":{{{}}}}}", fields.join(","))
     }
 
-    /// PROFILES HAS THIS of `account` from now on (in its plugin's own
-    /// memory, which its schema answers from). The open queries are told
-    /// with `profiles_say`.
+    /// Synthetic Contacts query state, without any other app's plugin.
     pub fn profile(&mut self, account: &str, name: &str, bio: &str, picture: bool) {
-        self.profiles_block += 1;
-        let block = Some(Stamp {
-            number: self.profiles_block,
-            id: "ab".repeat(32),
-        });
-        let words = picture::begin(picture::Change {
-            words: Some(profiles_client_plugin::api::Words {
-                display_name: name.to_string(),
-                bio: bio.to_string(),
-            }),
-            ..picture::Change::default()
-        });
-        picture::confirm(words, account, block.clone());
-        if picture {
-            self.profiles_block += 1;
-            let set = picture::begin(picture::Change {
-                picture: Some(picture::PictureChange::Set {
-                    content_type: "image/png".to_string(),
-                    image: vec![1, 2, 3],
-                }),
-                ..picture::Change::default()
-            });
-            picture::confirm(
-                set,
-                account,
-                Some(Stamp {
-                    number: self.profiles_block,
-                    id: "ab".repeat(32),
-                }),
-            );
-        }
+        self.profiles_block += if picture { 2 } else { 1 };
+        self.public.insert(account.to_string(), (name.to_string(), bio.to_string(), picture));
+        self.changed = Some(account.to_string());
     }
 
-    /// What Profiles' plugin answers the query now.
-    fn profiles_answer(&self, query: &[u8]) -> Live {
-        let row = |since: u64| profiles_client_plugin::api::live::Granted {
-            app: "contacts".to_string(),
-            what: "profiles".to_string(),
-            since,
-        };
-        let mut decisions = profiles_query::Decisions::default();
-        match self.profiles {
-            Profiles::Undecided => {}
-            Profiles::Asked => decisions
-                .asked
-                .push(profiles_client_plugin::api::live::Asking {
-                    id: "contacts-1".to_string(),
-                    app: "contacts".to_string(),
-                    origin: "contacts".to_string(),
-                    what: "profiles".to_string(),
-                    asked_at: 1_700_000_000,
-                    ..Default::default()
-                }),
-            Profiles::Allows => decisions.granted.push(row(1_700_000_000)),
-            Profiles::Declined => decisions.declined.push(row(1_700_000_000)),
+    fn profile_data(&mut self, query: &str) -> Vec<u8> {
+        let mut data = serde_json::Map::new();
+        let names: Vec<_> = query.split("profile(account:").skip(1)
+            .map(|part|part.split('"').nth(1).unwrap()).collect();
+        if query.contains("v0:") {
+            self.profile_calls.push(query.to_string());
+        } else {
+            self.profile_opens.push(names.len());
         }
-        let root = profiles_query::Root::new(
-            profiles_query::Caller::App("contacts".to_string()),
-            "alice".to_string(),
-            Some(decisions),
-        );
-        Live {
-            block: self.profiles_block,
-            pending: false,
-            followed: self.profiles_followed,
-            answer: psio::graphql::service::answer(&root, query, &psio::graphql::Limits::default()),
+        if !self.incomplete {
+            for (i, account) in names.iter().enumerate() {
+                let fields = self.public.get(*account);
+                data.insert(format!("p{i}"), fields.map(|(name,bio,_)|
+                    serde_json::json!({"displayName":name,"bio":bio})).unwrap_or_default());
+                let path = if fields.is_some_and(|(_,_,image)| *image) {
+                    format!("/avatar/{account}")
+                } else { String::new() };
+                data.insert(format!("a{i}"), path.into());
+                if query.contains("v0:") {
+                    data.insert(format!("v{i}"), self.provider.clone().into());
+                }
+            }
         }
+        serde_json::to_vec(&serde_json::json!({"data":data})).unwrap()
     }
 
-    /// Profiles' plugin answers every query the plugin has open on it
-    /// again, with what it has now.
     pub fn profiles_say(&mut self) {
-        for (request, query) in self.profile_queries.clone() {
-            let item = self.profiles_answer(&query);
-            broker::reply(plugin, request, NEXT, psio::to_pssz(&item));
+        use psibase::{AccountNumber, UiEvents};
+        let account = self.changed.take().expect("profile changed");
+        let (name,bio,picture) = self.public.get(&account).unwrap();
+        let event = profiles_core::ui::ProfilesUi::Changed {
+            account: AccountNumber::from_exact(&account).unwrap(),
+            display_name: Some(psio::pssz::BoundedString(name.clone())),
+            bio: Some(psio::pssz::BoundedString(bio.clone())),
+            picture: Some(*picture),
+            provider: None,
+        };
+        let bit = event.ui_event_bit();
+        let mut body = Vec::new();
+        body.extend_from_slice(&18u16.to_le_bytes());
+        body.extend_from_slice(&AccountNumber::from_exact("contacts").unwrap().value.to_le_bytes());
+        body.extend_from_slice(&((1u64 << 56) | (1u64 << bit)).to_le_bytes());
+        body.extend_from_slice(&18u16.to_le_bytes());
+        body.extend_from_slice(&event.into_data());
+        for &request in &self.subscriptions {
+            let update = Update { block: self.profiles_block, time: None, answer: None, events: vec![body.clone()] };
+            broker::reply(plugin, request, NEXT, psio::to_pssz(&update));
         }
         self.serve(None);
     }
 
-    /// Every query the plugin has open on Profiles' plugin ends, by itself.
     pub fn profiles_end(&mut self) {
-        for (request, _) in std::mem::take(&mut self.profile_queries) {
-            broker::reply(
-                plugin,
-                request,
-                ERROR,
-                psio::to_pssz(&"the plugin was started again".to_string()),
-            );
+        for request in std::mem::take(&mut self.subscriptions) {
+            broker::reply(plugin, request, ERROR, psio::to_pssz(&"connection lost".to_string()));
         }
         self.serve(None);
+    }
+
+    fn stamp(&self) -> Option<Stamp> {
+        Some(Stamp { number: self.profiles_block, id: "ab".repeat(32) })
     }
 
     pub fn serve(&mut self, request: Option<u64>) -> Option<Envelope> {
@@ -298,59 +272,18 @@ impl Host {
                 if envelope.to == VIEWS {
                     self.events.push(envelope.method.clone());
                 }
-                // (The plugin let go of a query it had open on Profiles.)
                 if envelope.to == HOST && envelope.method == CANCEL {
                     let gone: u64 = psio::from_pssz(&envelope.body).unwrap();
-                    self.profile_queries.retain(|(request, _)| *request != gone);
+                    self.subscriptions.retain(|request| *request != gone);
                     continue;
                 }
                 if envelope.request == 0 {
                     continue;
                 }
-                // Another app's plugin, through the broker: only Profiles is asked.
-                if envelope.to == "profiles" {
-                    match envelope.method.as_str() {
-                        "live" => {
-                            let (query,): (Vec<u8>,) = psio::from_pssz(&envelope.body).unwrap();
-                            let item = self.profiles_answer(&query);
-                            self.profile_opens
-                                .push(asked_accounts(&query, &item.answer));
-                            self.profile_queries.push((envelope.request, query));
-                            broker::reply(plugin, envelope.request, NEXT, psio::to_pssz(&item));
-                        }
-                        "request_permission" => {
-                            self.permission_asks += 1;
-                            let (method, body) = match self.profiles {
-                                Profiles::Allows => (OK, Vec::new()),
-                                Profiles::Declined => (
-                                    ERROR,
-                                    psio::to_pssz(
-                                        &"declined: you did not let contacts read profiles"
-                                            .to_string(),
-                                    ),
-                                ),
-                                _ => {
-                                    self.profiles = Profiles::Asked;
-                                    (ERROR, psio::to_pssz(&"needs-user: profiles contacts-1: whether contacts may read profiles is yours to decide, in profiles".to_string()))
-                                }
-                            };
-                            broker::reply(plugin, envelope.request, method, body);
-                            // (Its open queries say that a request waits now.)
-                            for (request, query) in self.profile_queries.clone() {
-                                let item = self.profiles_answer(&query);
-                                broker::reply(plugin, request, NEXT, psio::to_pssz(&item));
-                            }
-                        }
-                        other => {
-                            self.profile_calls.push(other.to_string());
-                            broker::reply(
-                                plugin,
-                                envelope.request,
-                                ERROR,
-                                psio::to_pssz(&format!("the plugin asked Profiles for {other}")),
-                            );
-                        }
-                    }
+                if envelope.to == "veil" {
+                    assert_eq!(envelope.method, "check");
+                    self.checked.push(envelope.body);
+                    broker::reply(plugin, envelope.request, OK, vec![self.verdict]);
                     continue;
                 }
                 assert_eq!(
@@ -363,6 +296,65 @@ impl Host {
                     continue;
                 }
                 let body = match envelope.method.as_str() {
+                    "can_check_blocks" => psio::to_pssz(&self.block_access),
+                    "contact_declaration" => {
+                        use contacts_client_plugin::api::contact_settings::{Field,Schema,STATUS};
+                        let (app,):(String,)=psio::from_pssz(&envelope.body).unwrap();
+                        if !matches!(app.as_str(),"planner"|"example"|"filter") {
+                            broker::reply(plugin,envelope.request,ERROR,psio::to_pssz(&"Not installed".to_string()));
+                            continue;
+                        }
+                        let schema=Schema{version:1,fields:vec![Field{id:1,kind:STATUS,label:"Status".into(),..Default::default()}]};
+                        psio::to_pssz(&(app.clone(),app=="filter",schema))
+                    }
+                    "contact_providers" => psio::to_pssz(&vec![
+                        "planner".to_string(),
+                        "contacts".to_string(),
+                        "example".to_string(),
+                        "planner".to_string(),
+                    ]),
+                    "sleep" => continue, // test time advances explicitly
+                    "app_seal" | "app_open" if self.locked => {
+                        broker::reply(
+                            plugin,
+                            envelope.request,
+                            ERROR,
+                            psio::to_pssz(&"vault-locked: please unlock".to_string()),
+                        );
+                        continue;
+                    }
+                    "app_seal" => {
+                        let (name, data): (String, Vec<u8>) =
+                            psio::from_pssz(&envelope.body).unwrap();
+                        self.vault.push((name, data));
+                        psio::to_pssz(&(self.vault.len() as u64).to_le_bytes().to_vec())
+                    }
+                    "app_open" => {
+                        let (name, token): (String, Vec<u8>) =
+                            psio::from_pssz(&envelope.body).unwrap();
+                        let key = u64::from_le_bytes(token.try_into().unwrap()) as usize;
+                        let (tag, data) = &self.vault[key - 1];
+                        assert_eq!(tag, &name);
+                        psio::to_pssz(data)
+                    }
+                    "device_contacts" => {
+                        let (op, q, ids): (u8, String, Vec<String>) =
+                            psio::from_pssz(&envelope.body).unwrap();
+                        self.device_ops.push(op);
+                        let cards: Vec<_> = self
+                            .device
+                            .iter()
+                            .filter(|c| match op {
+                                0 => false,
+                                1 => true,
+                                2 => c.name.contains(&q),
+                                3 => ids.contains(&c.os_id),
+                                _ => panic!(),
+                            })
+                            .cloned()
+                            .collect();
+                        psio::to_pssz(&(true, false, cards))
+                    }
                     "table_get" => {
                         let a: args::table_get = psio::from_pssz(&envelope.body).unwrap();
                         self.gets.push(a.table.clone());
@@ -376,6 +368,41 @@ impl Host {
                     "table_apply" => {
                         let a: args::table_apply = psio::from_pssz(&envelope.body).unwrap();
                         psio::to_pssz(&self.store.apply(&a.writes))
+                    }
+                    "read" => {
+                        let a: args::read = psio::from_pssz(&envelope.body).unwrap();
+                        let query = String::from_utf8(a.request.body).unwrap();
+                        let body = self.profile_data(&query);
+                        psio::to_pssz(&psibase_client_plugin::stamp::Stamped {
+                            body,
+                            block: self.stamp(),
+                        })
+                    }
+                    "subscribe" => {
+                        self.subscriptions.push(envelope.request);
+                        let update = Update { block: self.profiles_block, time: None,
+                            answer: Some(br#"{"data":{"provider":""}}"#.to_vec()), events: vec![] };
+                        broker::reply(plugin, envelope.request, NEXT, psio::to_pssz(&update));
+                        continue;
+                    }
+                    "check_public_text" => {
+                        let (text, user, scope, item, outgoing): (String, String, String, String, bool) =
+                            psio::from_pssz(&envelope.body).unwrap();
+                        assert_eq!(user, "alice");
+                        assert_eq!(scope, "profile");
+                        assert!(item.is_empty() && outgoing);
+                        self.moderated.push(text);
+                        psio::to_pssz(&(self.moderation_action, 0u32, Vec::<u8>::new(), 1u32, 1u32))
+                    }
+                    "submit" => {
+                        let a: args::submit = psio::from_pssz(&envelope.body).unwrap();
+                        self.submitted.push(a.actions);
+                        if self.refuse_submit {
+                            broker::reply(plugin, envelope.request, ERROR, psio::to_pssz(&"declined".to_string()));
+                            continue;
+                        }
+                        self.profiles_block += 1;
+                        psio::to_pssz(&Applied { id: "01".repeat(32), block: self.stamp(), ..Applied::default() })
                     }
                     "query" => {
                         let a: args::query = psio::from_pssz(&envelope.body).unwrap();
@@ -468,6 +495,7 @@ impl Host {
         method: &str,
         body: Vec<u8>,
     ) -> Result<Vec<u8>, String> {
+        self.block_access = from == "filter";
         let request = self.send(origin, from, method, body);
         self.reply(request).expect("an answer")
     }
@@ -621,34 +649,6 @@ impl Host {
         self.ranges.retain(|t| t != table);
         count
     }
-}
-
-/// How many accounts a query the plugin opened on Profiles names: its
-/// answer has one entry for each (or none at all where it may not read:
-/// then the query is run once more as one who may).
-fn asked_accounts(query: &[u8], answer: &[u8]) -> usize {
-    let shown = Prepared::of(
-        profiles_client_plugin::api::live::SCHEMA,
-        "query($accounts: [String!]!) { permission(what: \"profiles\") { state } profiles(accounts: $accounts) { account displayName bio picture pictureBlock } }",
-    );
-    let count = |answer: &[u8]| {
-        shown.read(answer)["data"]["profiles"]
-            .as_array()
-            .map(Vec::len)
-    };
-    count(answer).unwrap_or_else(|| {
-        let root = profiles_query::Root::new(
-            profiles_query::Caller::Own,
-            "alice".to_string(),
-            Some(profiles_query::Decisions::default()),
-        );
-        count(&psio::graphql::service::answer(
-            &root,
-            query,
-            &psio::graphql::Limits::default(),
-        ))
-        .expect("the plugin's query of Profiles")
-    })
 }
 
 pub fn one(a: &str) -> Vec<u8> {

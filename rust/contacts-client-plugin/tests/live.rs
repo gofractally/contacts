@@ -4,8 +4,7 @@
 //! of its rows, and answered again when a row is written: by the plugin, as
 //! the host confirms the write, with nothing read again and no event sent
 //! for a view to read by. What accounts say of themselves comes from ONE
-//! live query of Profiles' plugin, and each of its answers is the next
-//! answer here, with Profiles' own word on whether it is kept current.
+//! subscription to Contacts events. Each update answers affected views.
 //! Against a played host that counts what it is asked (tests/common).
 //!
 //! The requests' bytes and some answers are kept beside the page's tests
@@ -275,9 +274,8 @@ fn a_change_is_in_an_answer_only_when_the_host_has_written_it() {
 }
 
 #[test]
-fn what_profiles_says_is_the_next_answer_with_its_word_on_whether_it_is_kept_current() {
+fn public_profiles_are_batched_and_contacts_events_update_active_windows() {
     let mut host = Host::start();
-    host.profiles = Profiles::Allows;
     host.profile("bob", "Robert Paulson", "About bob.", true);
     assert!(host.add("bob", "Buddy", "").done());
     assert!(host.add("carol", "", "").done());
@@ -296,13 +294,10 @@ fn what_profiles_says_is_the_next_answer_with_its_word_on_whether_it_is_kept_cur
         (item.block, item.pending, item.followed),
         (host.profiles_block, false, true)
     );
-    assert_eq!(
-        (host.profile_opens.clone(), host.permission_asks),
-        (vec![2], 0)
-    );
+    assert_eq!(host.profile_opens, vec![2]);
+    assert!(host.told.is_empty());
 
-    // PROFILES SAYS MORE BY ITSELF: the next answer here, with nothing
-    // asked of it and nothing read.
+    // One Contacts event updates the watched account without another read.
     host.ranges.clear();
     host.profile("bob", "Bob the Builder", "About bob.", true);
     host.profiles_say();
@@ -327,51 +322,10 @@ fn what_profiles_says_is_the_next_answer_with_its_word_on_whether_it_is_kept_cur
     let item = host.items(permissions.request).pop().unwrap();
     assert_eq!((item.block, item.pending, item.followed), (0, false, true));
 
-    // PROFILES IS NOT FOLLOWED (its node pushes it nothing): said as it
-    // says it, in the item, the answer the same.
-    host.profiles_followed = false;
-    host.profiles_say();
-    let (item, read) = list.one_item(&mut host);
-    assert!(!item.followed);
-    assert_eq!(
-        read["data"]["contacts"]["rows"][0]["displayName"],
-        "Bob the Builder"
-    );
-    host.profiles_followed = true;
-    host.profiles_say();
-    assert!(list.one_item(&mut host).0.followed);
-
-    // PROFILES' QUERY ENDED by itself: what is shown is not kept current.
-    // It is not asked again because it ended: only when the person comes
-    // to a page (a view opens a query), and then once.
+    // Closing the public subscription never changes private grants.
     host.profiles_end();
-    let (item, read) = list.one_item(&mut host);
-    assert!(!item.followed);
-    assert_eq!(read["data"]["status"]["profilesRefused"], true);
     permissions.none(&mut host);
-    assert_eq!(
-        (host.profile_opens.len(), host.profile_queries.len()),
-        (1, 0)
-    );
-    let again = Watched::open(&mut host, PAGE_CONTACT, r#"{"account":"bob"}"#);
-    assert_eq!(
-        (host.profile_opens.len(), host.profile_queries.len()),
-        (2, 1)
-    );
-    let (item, read) = again.said(&mut host).pop().unwrap();
-    assert!(item.followed);
-    assert_eq!(read["data"]["contact"]["displayName"], "Bob the Builder");
-    let (item, read) = list.said(&mut host).pop().unwrap();
-    assert!(item.followed);
-    assert_eq!(read["data"]["status"]["profilesRefused"], false);
-}
-
-impl Watched {
-    fn one_item(&self, host: &mut Host) -> (Live, Value) {
-        let mut said = self.said(host);
-        assert_eq!(said.len(), 1, "one answer: {said:?}");
-        said.remove(0)
-    }
+    assert!(host.told.is_empty());
 }
 
 #[test]
@@ -429,7 +383,6 @@ fn a_window_is_a_slice_of_the_list_in_order_and_says_how_many_there_are() {
 #[test]
 fn the_pages_queries_are_the_bytes_and_answers_its_tests_read() {
     let mut host = Host::start();
-    host.profiles = Profiles::Allows;
     host.profile("carol", "Carol Jones", "Gardener.", true);
     broker::set_now(1_796_385_600_000);
     assert!(host.add("carol", "Aunt Carol", "lives in Lyon").done());
@@ -555,4 +508,51 @@ fn a_live_query_is_for_contacts_own_view() {
         );
         assert!(host.items(asked).is_empty(), "{origin} {from} was answered");
     }
+}
+
+#[test]
+fn self_card_follows_own_public_profile_without_writing_one_contact() {
+    let mut host = Host::start();
+    host.profile("alice", "Alice", "First bio", true);
+    let card = Watched::open(&mut host, PAGE_CONTACT, r#"{"account":"alice"}"#);
+    let (_, answer) = card.said(&mut host).pop().unwrap();
+    let person = &answer["data"]["contact"];
+    assert_eq!(person["account"], "alice");
+    assert_eq!(person["displayName"], "Alice");
+    assert_eq!(person["nickname"], "");
+    assert_eq!(person["note"], "");
+    assert_eq!(person["bio"], "First bio");
+    host.profile("alice", "Alice A.", "Updated bio", true);
+    host.profiles_say();
+    let (_, answer) = card.said(&mut host).pop().unwrap();
+    assert_eq!(answer["data"]["contact"]["displayName"], "Alice A.");
+    assert_eq!(answer["data"]["contact"]["bio"], "Updated bio");
+    host.show_profiles(false).unwrap();
+    let person = host.contact("alice").unwrap();
+    assert_eq!(person.display_name, "Alice A.");
+    assert_eq!(person.bio, "Updated bio");
+    assert!(host.told.is_empty());
+    assert!(host.list().is_empty());
+    assert_eq!(host.store.len("Contact"), 0);
+    assert!(!host.export().contains("alice"));
+}
+
+#[test]
+fn a_failed_deferred_read_does_not_start_an_announcement_retry_loop() {
+    let mut host = Host::start();
+    assert!(host.add("bob","Bobby","").done());
+    host.incomplete = true;
+    let list = Watched::open(&mut host, PAGE_LIST, WINDOW);
+    let answers = list.said(&mut host);
+    assert_eq!(answers.last().unwrap().1["data"]["contacts"]["rows"][0]["nickname"], "Bobby");
+    assert_eq!(host.profile_opens, vec![1]);
+    assert!(!answers.last().unwrap().0.followed);
+    list.none(&mut host);
+    assert_eq!(host.profile_opens, vec![1]);
+    host.incomplete = false;
+    host.profile("bob","Robert","",false);
+    let again = Watched::open(&mut host, PAGE_CONTACT, r#"{"account":"bob"}"#);
+    let answers=again.said(&mut host);
+    assert_eq!(answers.last().unwrap().1["data"]["contact"]["displayName"], "Robert");
+    assert_eq!(host.profile_opens, vec![1,1]);
 }

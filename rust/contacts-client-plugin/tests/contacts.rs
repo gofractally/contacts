@@ -374,119 +374,49 @@ fn an_import_takes_plain_lines_and_the_old_list_and_says_what_it_left_out() {
 }
 
 #[test]
-fn people_are_shown_through_one_live_query_of_profiles_and_never_hold_the_list() {
+fn public_fields_are_read_directly_in_a_window_without_a_permission_prompt() {
     let mut host = Host::start();
     host.profile("bob", "Robert Paulson", "About bob.", true);
-    assert!(host.add("bob", "Buddy", "").done());
+    assert!(host.add("bob", "Buddy", "My note").done());
     assert!(host.add("carol", "", "").done());
     assert_eq!(host.events("contacts_changed"), 2);
-    // Adding asks Profiles nothing; neither does looking one contact up
-    // alone (the welcome's page does both): no question is raised over it.
-    assert_eq!((host.profile_opens.len(), host.permission_asks), (0, 0));
-    assert!(host.contact("bob").is_some());
-    assert_eq!(
-        host.permission_asks, 0,
-        "one contact looked up alone raises no question"
-    );
-    host.profile_opens.clear();
-    // ON UNLESS TURNED OFF. The list is answered at once from what is held
-    // (nothing of Profiles yet); Profiles is asked with ONE live query for
-    // the whole window. The user has not decided there: Contacts asks in
-    // so many words, once; the list stays plain and the status says so.
-    assert!(host.status().profiles_on);
-    assert_eq!(host.shown(), strings(&["Buddy/bob", "/carol"]));
-    assert_eq!(
-        (host.profile_opens.last(), host.profile_queries.len()),
-        (Some(&2), 1),
-        "one query for the window, not one for each row"
-    );
-    let opens = host.profile_opens.len();
-    assert_eq!(host.permission_asks, 1);
-    let status = host.status();
-    assert!(status.profiles_on && status.profiles_refused);
-    assert!(host.list().iter().all(|c| c.display_name.is_empty()));
-    assert_eq!(
-        (host.profile_opens.len(), host.permission_asks),
-        (opens, 1),
-        "Profiles is not asked again and again"
-    );
-    assert_eq!(host.profile_calls, Vec::<String>::new());
-
-    // The user allowed it in Profiles: Profiles' query says so by itself,
-    // and the list has the names. Nothing was asked for that.
-    host.profiles = Profiles::Allows;
-    host.profiles_say();
+    assert!(host.profile_opens.is_empty());
     let list = host.list();
-    assert_eq!(
-        (
-            list[0].account.as_str(),
-            list[0].display_name.as_str(),
-            list[0].picture.as_str(),
-            list[0].bio.as_str()
-        ),
-        ("bob", "Robert Paulson", "/avatar/bob", "About bob.")
-    );
-    assert!(list[0].picture_block > 0);
-    // The user's own nickname and note are still there beside it.
+    assert_eq!(host.profile_opens, vec![2]);
+    assert!(host.told.is_empty() && host.profile_calls.is_empty());
+    assert_eq!(list[0].display_name, "Robert Paulson");
+    assert_eq!(list[0].picture, "/avatar/bob");
+    assert_eq!(list[0].bio, "About bob.");
     assert_eq!(list[0].nickname, "Buddy");
-    // An account that gave no profile: nothing known of it, and no picture.
-    assert_eq!(
-        (
-            list[1].account.as_str(),
-            list[1].display_name.as_str(),
-            list[1].picture.as_str(),
-            list[1].bio.as_str()
-        ),
-        ("carol", "", "", "")
-    );
+    assert_eq!(list[0].note, "My note");
+    assert_eq!(list[1].account, "carol");
+    assert!(list[1].display_name.is_empty() && list[1].picture.is_empty());
     assert!(!host.status().profiles_refused);
-    assert_eq!((host.profile_opens.len(), host.permission_asks), (opens, 1));
-    // Profile data is not what the dock's event is about.
     assert_eq!(host.events("contacts_changed"), 0);
-
-    // Turned off: what was read is not shown, and Profiles' query is let go of.
-    host.show_profiles(false).unwrap();
-    assert!(host
-        .list()
-        .iter()
-        .all(|c| c.display_name.is_empty() && c.picture.is_empty() && c.bio.is_empty()));
-    assert_eq!(host.profile_queries.len(), 0, "the query was let go of");
-    assert_eq!(host.profile_opens.len(), opens);
-    // Turned on again: allowed there already, so it is done at once.
-    host.show_profiles(true).unwrap();
-    assert_eq!(host.list()[0].display_name, "Robert Paulson");
+    assert!(host.submitted.is_empty());
 }
 
 #[test]
-fn show_them_asks_profiles_in_so_many_words_and_its_refusal_is_the_views_to_take() {
+fn public_names_can_be_hidden_and_enabled_without_another_app() {
     let mut host = Host::start();
-    assert!(host.add("bob", "", "").done());
+    host.profile("bob", "Public Bob", "Bio", true);
+    assert!(host.add("bob", "Buddy", "").done());
     host.show_profiles(false).unwrap();
-    assert_eq!(host.permission_asks, 0);
-    // The user has not decided in Profiles: "Show them" is refused with the kind a view can tell.
-    let refused = host.show_profiles(true).unwrap_err();
-    assert!(refused.starts_with("needs-user: profiles "), "{refused}");
-    assert_eq!(host.permission_asks, 1);
-    let status = host.status();
-    assert!(status.profiles_on && status.profiles_refused);
-    assert_eq!(
-        host.permission_asks, 1,
-        "the list does not ask again after the user's own press did"
-    );
-    // The user said no there.
-    host.profiles = Profiles::Declined;
-    host.profiles_say();
-    assert!(host.status().profiles_refused);
-    let refused = host.show_profiles(true).unwrap_err();
-    assert!(refused.starts_with("declined: "), "{refused}");
-    assert_eq!(host.shown(), strings(&["/bob"]));
+    let hidden = host.list();
+    assert_eq!(hidden[0].nickname, "Buddy");
+    assert!(hidden[0].display_name.is_empty() && hidden[0].picture.is_empty() && hidden[0].bio.is_empty());
+    assert!(host.profile_opens.is_empty());
+    host.show_profiles(true).unwrap();
+    assert_eq!(host.list()[0].display_name, "Public Bob");
+    host.show_profiles(false).unwrap();
+    assert!(host.list()[0].display_name.is_empty());
+    assert!(host.told.is_empty());
 }
 
 #[test]
-fn the_choice_to_show_names_is_kept_and_a_refusal_by_profiles_never_fails_the_list() {
+fn the_choice_to_hide_public_names_is_kept_and_the_local_rows_are_unaffected() {
     let store = std::thread::spawn(|| {
         let mut host = Host::start();
-        host.profiles = Profiles::Allows;
         assert!(host.add("bob", "", "").done());
         host.show_profiles(false).unwrap();
         host.store
@@ -495,26 +425,14 @@ fn the_choice_to_show_names_is_kept_and_a_refusal_by_profiles_never_fails_the_li
     .unwrap();
     std::thread::spawn(move || {
         let mut host = Host::start_with(store);
-        assert!(!host.status().profiles_on, "kept on this device");
+        assert!(!host.status().profiles_on);
         assert_eq!(host.shown(), strings(&["/bob"]));
-        assert_eq!(host.profile_opens.len(), 0, "off: Profiles is not asked");
-        // On again; meanwhile the user said no in Profiles.
-        host.profiles = Profiles::Declined;
-        assert!(host.show_profiles(true).is_err());
-        assert_eq!(
-            host.shown(),
-            strings(&["/bob"]),
-            "the list is answered all the same"
-        );
-        assert!(host.status().profiles_refused);
-        let opens = host.profile_opens.len();
-        host.list();
-        host.list();
-        assert_eq!(
-            (host.profile_opens.len(), host.permission_asks),
-            (opens, 1),
-            "and Profiles is not asked again and again"
-        );
+        assert!(host.profile_opens.is_empty());
+        host.profile("bob", "Bob", "", false);
+        host.show_profiles(true).unwrap();
+        assert_eq!(host.list()[0].display_name, "Bob");
+        assert!(!host.status().profiles_refused);
+        assert!(host.told.is_empty());
     })
     .join()
     .unwrap();

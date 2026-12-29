@@ -1,48 +1,39 @@
-// A person's face: the picture their Profile has (a path of the profiles
-// app's site, as the Contacts plugin had it from Profiles' plugin; asked
-// for through this page's own host, `/proxy/profiles/...`, because a page
-// may not ask another app's host), and
-// where there is none, or it does not load, the identicon every app draws
-// for the account's name (../identicon.ts).
-import { useState } from "react";
-
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Contact } from "../lib/plugin";
+import { drawing, source } from "../lib/face";
 
-import { identicon } from "../identicon";
-import { pictureUrl } from "../lib/words";
+type Person = Pick<Contact, "account" | "avatar"> & Partial<Pick<Contact, "nickname" | "display_name">>;
 
-export const Identicon = ({ account, size }: { account: string; size: number }) => {
-    const { hue, cells } = identicon(account);
-    return (
-        <svg viewBox="0 0 7 7" width={size} height={size} aria-hidden data-testid="identicon" className="shrink-0">
-            <rect width="7" height="7" rx="1.5" fill="#27272a" />
-            {cells.map(([x, y]) => (
-                <rect key={`${x}.${y}`} x={x} y={y} width="1.02" height="1.02" fill={`hsl(${hue} 65% 62%)`} />
-            ))}
-        </svg>
-    );
-};
-
-export const Face = ({
-    contact,
-    size,
-}: {
-    contact: Pick<Contact, "account" | "avatar">;
-    size: number;
-}) => {
-    /** The picture that did not load: the identicon stands in for that one, and a later picture is tried again. */
+export function Face({contact, size, photo, onBroken, privatePhoto}: {contact: Person; size: number; photo?: string; onBroken?:()=>void; privatePhoto?:boolean}) {
     const [broken, setBroken] = useState("");
-    if (!contact.avatar || broken === contact.avatar) return <Identicon account={contact.account} size={size} />;
-    return (
-        <img
-            src={pictureUrl(contact.avatar)}
-            alt=""
-            width={size}
-            height={size}
-            data-testid="picture"
-            onError={() => setBroken(contact.avatar)}
-            style={{ width: size, height: size }}
-            className="shrink-0 rounded-[21%] border object-cover"
-        />
+    const src = source(contact, photo);
+    const portrait = !!src && broken !== src;
+    const {backgroundImage, diameter} = useMemo(
+        () => drawing(contact.account, size, portrait), [contact.account, size, portrait],
     );
-};
+    // Veil can hide a decoded photo later. Restore the complete account
+    // robot on that signal, exactly as we do on a failed image load.
+    const picture=useRef<HTMLImageElement>(null);
+    useLayoutEffect(()=>{
+        const img=picture.current;
+        if (!img) return;
+        function unavailable(){
+            if (picture.current!==img) return;
+            setBroken(src);
+            onBroken?.();
+        }
+        img.addEventListener("veil-blocked",unavailable);
+        return ()=>img.removeEventListener("veil-blocked",unavailable);
+    },[src,portrait,onBroken]);
+    // Only sealed private bytes or a local private draft may omit the rim.
+    if (privatePhoto && photo?.startsWith("blob:") && portrait)
+        return <span aria-hidden="true" className="person-face" data-testid="local-portrait" style={{width:size,height:size}}>
+            <img ref={picture} key={src} alt="" data-testid="private-picture" src={src}
+                style={{width:"100%",height:"100%"}} onError={()=>{setBroken(src);onBroken?.();}} />
+        </span>;
+    return <span aria-hidden="true" className="person-face" data-testid={portrait ? "portrait" : "robot"}
+        style={{width:size, height:size, backgroundImage}}>
+        {portrait && diameter && <img ref={picture} key={src} alt="" data-testid="picture" src={src}
+            style={{width:diameter, height:diameter}} onError={() => {setBroken(src);onBroken?.();}} />}
+    </span>;
+}

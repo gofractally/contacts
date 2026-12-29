@@ -1,6 +1,106 @@
 scalar AccountNumber
 
 type Query {
+  roots(account: String!): Entry
+  rootsOf(accounts: [String!]!): [Entry!]
+  account(account: String!): AccountKeys
+  keysOf(accounts: [String!]!, app: String!): [KeyEntry!]
+  myAppKeys: [OwnKey!]
+  myPublishedKeys: OwnRows
+  rootAt(account: String!, version: Int!): Roots
   "Whether `account` is an account of this network."
   exists(account: AccountNumber!): Boolean!
+  profile(account: AccountNumber!): Profile
+  provider(account: AccountNumber!): String!
+  photoBlock(account: AccountNumber!): Int!
+  avatar(account: AccountNumber!): String!
+}
+
+"""
+What the directory says of an account name. `state`: `roots`,
+`no-roots` or `no-account` (above); `roots` is there for the first
+only.
+"""
+type Entry {
+  account: String!
+  state: String!
+  roots: Roots
+}
+
+"""
+A pair of roots. A root is 65 bytes, as hex: a compressed point of
+secp256k1, then its chain code. `replaced_at`: 0 for the pair the
+account has now.
+"""
+type Roots {
+  account: String!
+  version: Int!
+  suite: Int!
+  encRoot: String!
+  sigRoot: String!
+  setAt: Int!
+  replacedAt: Int!
+}
+
+"""
+An account's first-contact key. `state`: `first-contact` (it has
+one: `version`, `suite` and `first_contact`, 65 bytes as hex),
+`no-keys` or `no-account` (then 0, 0 and no text).
+"""
+type AccountKeys {
+  account: String!
+  state: String!
+  version: Int!
+  suite: Int!
+  firstContact: String!
+  """
+  The account's statement key (hex, 33 bytes), or no text: none
+  is published.
+  """
+  statement: String!
+}
+
+"""
+What to seal to for an account in one app. `state`: above. `kind`
+and `key` (hex) are the app's published key, 1 a plain key of 33
+bytes, 2 an extended one of 65; 0 and no text where there is none.
+`first_contact` (hex, 65 bytes): the account's, where it has one.
+"""
+type KeyEntry {
+  account: String!
+  state: String!
+  kind: Int!
+  key: String!
+  firstContact: String!
+}
+
+"One of the asking account's own published keys."
+type OwnKey {
+  app: String!
+  kind: Int!
+  key: String!
+}
+
+"What `myPublishedKeys` answers."
+type OwnRows {
+  rows: [OwnRow!]!
+  "The account has more app keys than the 256 that are listed."
+  more: Boolean!
+}
+
+"""
+One of the asking account's own published key rows, as its panel
+lists it: `kind` 1 or 2, its key for `app`; `kind` 3, its own row
+(its first-contact key), and `kind` 4, its key roots, both with no
+app (`app` is empty).
+"""
+type OwnRow {
+  app: String!
+  kind: Int!
+}
+
+type Profile {
+  account: AccountNumber!
+  displayName: String!
+  bio: String!
 }

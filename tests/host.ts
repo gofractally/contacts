@@ -28,3 +28,5 @@ export const fetch = (...args:Parameters<Respond>) => {
     if (!answer) throw Error("Unexpected request");
     return answer(...args);
 };
+export const siblingUrl = (_base: unknown, app: string, path: string) =>
+    new URL(path, `https://${app}.psibase.example/`).href;

@@ -5,12 +5,16 @@
 // client plugin that answers nothing to draw: what became of it is the
 // watches' next answer, never a command's own return.
 import { accountNamePattern } from "../shared/lib/account-form.ts";
-import { MoreHorizontal } from "../vendor/lucide-react.js";
+import { SearchIcon } from "./components/chrome";
+import { Content as Detail } from "../vendor/radix-ui--react-dialog.js";
+import { MoreHorizontal, UserRound, XIcon } from "../vendor/lucide-react.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Apps } from "./components/apps";
+import { Blocked } from "./components/blocked";
 import { AddContact, ChangeContact } from "./components/contact-form";
 import { ContactList } from "./components/contact-list";
+import { MyCard, MyCardButton, useSelf } from "./components/my-card";
 import { NoContacts, SignedOut } from "./components/empty";
 import { BringIn, BroughtIn, SaveList } from "./components/transfer";
 import { useContacts } from "./hooks/use-contacts";
@@ -22,19 +26,21 @@ import {
     type Outcome,
 } from "./lib/plugin";
 import { saveAs } from "./lib/save";
-import { countLine, profilesUrl, why } from "./lib/words";
+import { why } from "./lib/words";
+import { PhotoBook } from "./components/account-coin";
 import { AccountMenu } from "../shared/components/account-menu";
 import { useConnectAccount } from "../shared/hooks/use-connect-account";
-import { Button } from "../shared/shadcn/ui/button";
-import { Dialog, DialogContent } from "../shared/shadcn/ui/dialog";
+
+import { Dialog } from "../shared/shadcn/ui/dialog";
 import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "../shared/shadcn/ui/dropdown-menu";
-import { Input } from "../shared/shadcn/ui/input";
 
+
+import "./contacts.css";
 import { FIND, leaveField } from "./lib/quiet";
 
 /** What the page needs of the dock (common-lib's `dock` is one; main.tsx gives it). None: the page stands alone. */
@@ -43,18 +49,31 @@ export type Dock = { readonly framed: boolean; readonly ready: Promise<unknown |
 /** The one dialog that is open. */
 type Open =
     | { kind: "add" }
+    | { kind: "my-card" }
+    | { kind: "blocked"; account?: string }
     | { kind: "change"; contact: Contact }
     | { kind: "save" }
     | { kind: "bring-in" }
     | { kind: "brought-in"; result: Imported }
     | { kind: "apps" };
 
-export const App = ({ plugin, dock }: { plugin: ContactsPlugin; dock?: Dock }) => {
+export const App = ({ plugin, dock, openSibling }: {
+    plugin: ContactsPlugin;
+    dock?: Dock;
+    openSibling?: (app: string, path: string) => void;
+}) => {
     const { user, status, rows, prefix, find, more, failure, notLive } = useContacts(plugin);
     const { mutate: signIn } = useConnectAccount();
     const [open, setOpen] = useState<Open | null>(null);
+    const self = useSelf(plugin,user, !!plugin.profile || open?.kind === "my-card");
     const [apps, setApps] = useState<Granted[]>([]);
     const [fault, setFault] = useState<string | null>(null);
+    // A new session must never inherit the previous person's open app or edit.
+    useEffect(() => plugin.onSession(() => {
+        setOpen(null);
+        setApps([]);
+        setFault(null);
+    }), [plugin]);
     /** At Contacts' own address (not in the dock's frame): known once the dock answered, or did not. Until then, no header. */
     const [standsAlone, setStandsAlone] = useState(!dock);
     useEffect(() => {
@@ -71,6 +90,7 @@ export const App = ({ plugin, dock }: { plugin: ContactsPlugin; dock?: Dock }) =
     const close = useCallback(() => {
         leaveField();
         setOpen(null);
+        setReview(null);
     }, []);
 
     /**
@@ -106,17 +126,19 @@ export const App = ({ plugin, dock }: { plugin: ContactsPlugin; dock?: Dock }) =
     // account that is not a contact opens nothing: the address tells nobody whether it is one.
     // (That one contact is watched until it is said once: the sheet is the person's from then on.)
     const named = useRef(new URLSearchParams(window.location.search).get("contact"));
+    const [review,setReview] = useState(() => new URLSearchParams(window.location.search).get("review")==="photo" ? named.current : null);
     useEffect(() => {
         const account = named.current;
         if (!account || !user) return;
         named.current = null;
         window.history.replaceState(null, "", window.location.pathname);
         if (!accountNamePattern.test(account)) return;
+        if (account === user) { setOpen({ kind: "my-card" }); return; }
         let over = false;
         const stop = plugin.watchContact(account, (item) => {
             if (over) return;
             over = true;
-            if (item.data) setOpen({ kind: "change", contact: item.data });
+            if (item.data) setOpen(account === user ? {kind:"my-card"} : { kind: "change", contact: item.data });
             // (Let go of once this answer is taken: the watch is not ended inside its own answer.)
             queueMicrotask(() => stop());
         });
@@ -129,32 +151,8 @@ export const App = ({ plugin, dock }: { plugin: ContactsPlugin; dock?: Dock }) =
     const showProfiles = async (on: boolean) => {
         try {
             await plugin.call("show_profiles", { on });
-        } catch {
-            // Profiles has not let Contacts read: the list's watch says so,
-            // in the line below the list.
-        }
+        } catch (error) {setFault(why(error));}
     };
-
-    /** "Go to Profiles": in the dock, the dock opens it (a link would load Profiles inside Contacts' frame). */
-    const openProfiles = (event: { preventDefault: () => void }) => {
-        if (!dock?.framed) return;
-        event.preventDefault();
-        dock.open("profiles", "/");
-    };
-
-    // PROFILES' QUESTION IS RAISED FROM THIS PAGE, ONCE EACH TIME THE PAGE IS LOADED. The plugin asks Profiles by
-    // itself when it answers a list, and what it starts by itself cannot bring Profiles' question in front of
-    // the user (a question is shown only on a call a view made: the host's rule). So when the plugin says Profiles
-    // has not let Contacts read, the page asks once, as "Show them" does. Whether a question then comes up is
-    // Profiles' to decide: a no is kept there and answers at once, and a question that was put off waits a day.
-    const raised = useRef(false);
-    const refused = !!status && status.contacts > 0 && status.profiles_on && status.profiles_refused;
-    useEffect(() => {
-        if (!refused || raised.current) return;
-        raised.current = true;
-        void plugin.call("show_profiles", { on: true }).catch(() => {});
-    }, [plugin, refused]);
-
     const save = async (): Promise<string | null> => {
         try {
             saveAs("contacts.json", await plugin.call("export_list", {}));
@@ -194,117 +192,130 @@ export const App = ({ plugin, dock }: { plugin: ContactsPlugin; dock?: Dock }) =
         }
     };
 
+    const openApp = (app: string, path: string) => {
+        if (dock?.framed) return dock.open(app, path);
+        openSibling?.(app, path);
+    };
+
+    const selected = open?.kind === "change" ? open.contact.account : undefined;
     const body = () => {
         if (user === undefined) return null;
         if (user === "") return <SignedOut onSignIn={() => signIn()} />;
         if (!status) return null;
-        if (status.contacts === 0)
-            return <NoContacts onAdd={() => setOpen({ kind: "add" })} onBringIn={() => setOpen({ kind: "bring-in" })} />;
-        return (
-            <div className="mx-auto w-full max-w-3xl space-y-4 p-4">
-                <p className="text-muted-foreground flex items-center gap-2 text-sm">
-                    <span data-testid="count">{countLine(status.contacts)}</span>
-                    {notLive && <span className="rounded border px-1.5 py-0.5 text-xs" data-testid="not-live">Not live</span>}
-                </p>
-                <div className="flex items-center gap-2">
-                    <Input
-                        value={prefix}
-                        onChange={(event) => find(event.target.value)}
-                        placeholder={FIND.example}
-                        aria-label={FIND.label}
-                        autoComplete="off"
-                        className="max-w-xs"
-                        data-testid="find"
-                    />
-                    <span className="ml-auto" />
-                    <Button onClick={() => setOpen({ kind: "add" })} data-testid="add">Add a contact</Button>
-                    <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                            <Button variant="outline" size="icon" aria-label="More" data-testid="more-menu">
-                                <MoreHorizontal />
-                            </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                            <DropdownMenuItem onSelect={() => setOpen({ kind: "save" })}>
-                                Save my contacts as a file
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => setOpen({ kind: "bring-in" })}>
-                                Bring in a saved list
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => setOpen({ kind: "apps" })}>
-                                Apps that may look up names
-                            </DropdownMenuItem>
-                        </DropdownMenuContent>
-                    </DropdownMenu>
+        const contacts = rows.contacts.filter(row => row.account !== user);
+        return <>
+            {status.contacts > 0 && <div className="search-bar">
+                <SearchIcon />
+                <input value={prefix} onChange={event => find(event.target.value)}
+                    placeholder="Search" aria-label={FIND.label} autoComplete="off" autoCapitalize="none"
+                    data-testid="find" />
+                {prefix && <button type="button" aria-label="Clear search" onClick={() => find("")}><XIcon size={17} /></button>}
+            </div>}
+            {!prefix && <MyCardButton user={user} self={self} sample={plugin.profile?.preview} open={() => setOpen({kind:"my-card"})} selected={open?.kind === "my-card"} />}
+            {status.contacts === 0 ? <NoContacts
+                onAdd={() => setOpen({kind:"add"})}
+                onBringIn={() => setOpen({kind:"bring-in"})}
+                onPermissions={() => setOpen({kind:"apps"})}
+            /> : <>
+                <div className="section-caption">
+                    <h2>{prefix ? "Search results" : "All contacts"}</h2>
+                    <span data-testid="count">{prefix ? contacts.length : status.contacts}</span>
                 </div>
-                <ContactList contacts={rows.contacts} onOpen={change} />
-                {rows.more && (
-                    <p className="text-center">
-                        <Button variant="outline" onClick={more} data-testid="show-more">Show more</Button>
-                    </p>
-                )}
-                <p className="flex flex-wrap items-center justify-between gap-3 text-sm" data-testid="profiles-line">
+                {notLive && <p data-testid="not-live" role="status">Updates paused</p>}
+                <ContactList contacts={contacts} selected={selected} onOpen={change} />
+                {!contacts.length && prefix && <p className="empty-note" role="status">No contacts found</p>}
+                {rows.more && <button className="show-more" onClick={more} data-testid="show-more">Show more</button>}
+                <div className="profiles-pref" data-testid="profiles-line">
                     {!status.profiles_on ? (
-                        <>
-                            People are shown by account name only. Show each person's profile (name, picture, a few words)?
-                            <Button variant="outline" size="sm" onClick={() => void showProfiles(true)}>Show them</Button>
-                        </>
+                        <button onClick={() => void showProfiles(true)}>Show profile names and photos</button>
                     ) : !status.profiles_refused ? (
-                        <>
-                            People are shown as their profiles say, from Profiles.
-                            <Button variant="outline" size="sm" onClick={() => void showProfiles(false)}>Stop showing them</Button>
-                        </>
+                        <button onClick={() => void showProfiles(false)}>Hide profile names and photos</button>
                     ) : (
                         <>
-                            Profiles has not let Contacts read people's profiles yet.
-                            <span className="flex gap-2">
-                                <Button variant="outline" size="sm" onClick={() => void showProfiles(true)} data-testid="ask-profiles">Ask again</Button>
-                                <Button variant="outline" size="sm" asChild>
-                                    <a href={profilesUrl(window.location)} onClick={openProfiles}>Go to Profiles</a>
-                                </Button>
-                            </span>
+                            <p>Public cards couldn’t be reached.</p>
+                            <button onClick={() => void showProfiles(true)} data-testid="ask-profiles">Try again</button>
                         </>
                     )}
-                </p>
-            </div>
-        );
+                </div>
+            </>}
+        </>;
     };
 
     const said = fault ?? failure;
+    const active = open?.kind;
+    const detail = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (detail.current) detail.current.scrollTop = 0;
+    }, [active, selected]);
+    const ready = user && status;
     return (
-        <div className="bg-background text-foreground flex min-h-svh flex-col">
-            {/* NO HEADER IN THE DOCK ("one bar": Supervisor/DOCK-APPS.md, 3). What this strip holds is the app's name,
-                the account and its menu, and the dock's bar shows all three. In the dock's frame the strip is NOT
-                DRAWN AT ALL (not drawn and hidden): it is made only once the page knows it is at Contacts' own
-                address. (`data-dock-hide`, the library's own rule, stays as the second guard.) */}
-            {standsAlone && <header data-dock-hide className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
-                <h1 className="text-base font-semibold">Contacts</h1>
-                <span className="ml-auto" />
-                {user ? (
-                    <>
-                        <span className="text-muted-foreground text-sm" data-testid="whoami">{user}</span>
-                        <AccountMenu />
-                    </>
-                ) : user === "" ? (
-                    <Button size="sm" variant="outline" onClick={() => signIn()} data-testid="header-sign-in">
-                        Sign in
-                    </Button>
-                ) : null}
-            </header>}
-            {said && user && <p role="alert" className="px-4 py-2 text-sm" data-testid="fault">{said}</p>}
-            <main className="flex min-h-0 flex-1 flex-col">{body()}</main>
-
-            <Dialog open={open !== null} onOpenChange={(to) => { if (!to) close(); }}>
-                <DialogContent aria-describedby={undefined} data-testid="dialog">
+        <PhotoBook api={plugin.cards} owner={user||""} preview={!!plugin.profile?.preview}>
+        <main className="address-book" data-open={!!open} data-signed={!!user}>
+            <aside className="sidebar" aria-label="Address book">
+                <div className="people-heading">
+                    <h1>Contacts</h1>
+                    {ready && status.contacts > 0 && <>
+                        <button type="button" aria-label="Add a contact" onClick={() => setOpen({kind:"add"})}
+                            data-testid="add"><svg width="23" height="23" viewBox="0 0 24 24" stroke="currentColor"
+                            strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 3v18M3 12h18"/></svg></button>
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <button type="button" aria-label="More" data-testid="more-menu"><MoreHorizontal /></button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="book-menu">
+                                <DropdownMenuItem onSelect={() => setOpen({kind:"apps"})}>App permissions</DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => setOpen({kind:"bring-in"})}>Import contacts</DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => setOpen({kind:"save"})}>Export contacts</DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </>}
+                </div>
+                {said && user && <p role="alert" data-testid="fault">{said}</p>}
+                <div className="people-scroll">{body()}</div>
+                {user && <div className="sidebar-footer">
+                    {plugin.cards && <button type="button" data-testid="open-blocked" aria-current={active === "blocked"}
+                        onClick={() => setOpen({kind:"blocked"})}>
+                        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+                            strokeWidth="1.7" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M4 4l12 12"/></svg>
+                        Blocked</button>}
+                    {standsAlone && <header data-dock-hide>
+                        <span data-testid="whoami">{user}</span><AccountMenu />
+                    </header>}
+                </div>}
+            </aside>
+            {!open && user && <section className="unselected">
+                <UserRound size={68} strokeWidth={1.15} aria-hidden="true"/>
+                <h2>{status?.contacts ? "Select a contact" : "Your address book"}</h2>
+                <p>{status?.contacts ? "Choose a name to see their card." : "Open My card to add your details."}</p>
+            </section>}
+            <Dialog modal={false} open={!!open} onOpenChange={to => {if (!to) close();}}>
+                <Detail ref={detail} onInteractOutside={event => event.preventDefault()}
+                    aria-describedby={undefined} data-testid="dialog" className="contact-dialog">
+                    <div className="detail-page">
+                    {open?.kind === "blocked" && user && plugin.cards &&
+                        <Blocked owner={user} cards={plugin.cards} account={open.account} />}
+                    {open?.kind === "my-card" && user && (
+                        <MyCard key={user} user={user} self={self} plugin={plugin} openApp={openApp} download={saveAs}
+                            editPrivate={(contact) => setOpen({kind: "change", contact})} />
+                    )}
                     {open?.kind === "add" && (
                         <AddContact
                             onAdd={(account, nickname, note) => command(plugin.call("add", { account, nickname, note }))}
                             onCancel={close}
                         />
                     )}
-                    {open?.kind === "change" && (
+                    {open?.kind === "change" && user && (
                         <ChangeContact
-                            contact={open.contact}
+                            key={user + "/" + open.contact.account}
+                            owner={user}
+                            settings={plugin.settings}
+                            permissions={plugin}
+                            review={review===open.contact.account} dismissReview={()=>setReview(null)}
+                            cards={plugin.cards}
+                            onBlock={account => setOpen({kind:"blocked",account})}
+                            download={saveAs}
+                            openApp={openApp}
+                            contact={rows.contacts.find(c => c.account === open.contact.account) ?? open.contact}
                             onSave={(account, nickname, note) => command(plugin.call("edit", { account, nickname, note }))}
                             onRemove={(account) => command(plugin.call("remove", { account }))}
                             onCancel={close}
@@ -313,9 +324,11 @@ export const App = ({ plugin, dock }: { plugin: ContactsPlugin; dock?: Dock }) =
                     {open?.kind === "save" && <SaveList onSave={save} onCancel={close} />}
                     {open?.kind === "bring-in" && <BringIn onBringIn={bringIn} onCancel={close} />}
                     {open?.kind === "brought-in" && <BroughtIn result={open.result} onDone={close} />}
-                    {open?.kind === "apps" && <Apps apps={apps} onTakeBack={(app) => void takeBack(app)} />}
-                </DialogContent>
+                    {open?.kind === "apps" && <Apps apps={apps} error={fault} onTakeBack={(app) => void takeBack(app)} />}
+                    </div>
+                </Detail>
             </Dialog>
-        </div>
+        </main>
+        </PhotoBook>
     );
 };
