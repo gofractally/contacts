@@ -22,6 +22,17 @@ fn pipe(command: &mut Command, body: &[u8]) -> Vec<u8> {
     response.stdout
 }
 
+fn local_host(host: &str) -> bool {
+    host.strip_suffix(".localhost").is_some_and(|name| {
+        (1..=63).contains(&name.len())
+            && !name.starts_with('-')
+            && !name.ends_with('-')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
+}
+
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [mode, socket, expected, psibase] = &args[..] else {
@@ -29,6 +40,12 @@ fn main() {
     };
     assert_eq!(mode, "--disposable-playtest");
     let expected = chain_id(expected).expect("expected chain ID");
+    let host = std::env::var("PSINET_HOST").unwrap_or_else(|_| "playtest.localhost".into());
+    assert!(
+        local_host(&host),
+        "PSINET_HOST must be a single host under .localhost"
+    );
+    let api = format!("http://{host}/");
     let query = |path: &str, kind: &str, body: &[u8]| {
         let mut cmd = Command::new("curl");
         cmd.args([
@@ -50,10 +67,7 @@ fn main() {
                 "@-",
             ]);
         }
-        pipe(
-            cmd.arg(format!("http://contacts.playtest.localhost/{path}")),
-            body,
-        )
+        pipe(cmd.arg(format!("http://contacts.{host}/{path}")), body)
     };
     let check_chain = || {
         let id: String = serde_json::from_slice(&query("common/chainid", "", &[])).unwrap();
@@ -79,7 +93,7 @@ fn main() {
                 "push",
                 "-",
                 "--api",
-                "http://playtest.localhost/",
+                &api,
                 "--proxy",
                 &format!("unix:{socket}"),
             ]),
@@ -141,4 +155,26 @@ fn main() {
         (account.value, app.value, 2, 33, 1, 33)
     );
     println!("Verified current and historical signatures, digest binding and key versions.");
+}
+
+#[test]
+fn accepts_only_local_network_names() {
+    for host in [
+        "playtest.localhost",
+        "pgstage.localhost",
+        "playground.localhost",
+    ] {
+        assert!(local_host(host));
+    }
+    for host in [
+        "localhost",
+        ".localhost",
+        "x.localhost.invalid",
+        "x.invalid",
+        "x/a.localhost",
+        "http://x.localhost",
+        "x@a.localhost",
+    ] {
+        assert!(!local_host(host));
+    }
 }

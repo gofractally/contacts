@@ -40,7 +40,7 @@ The native workspace does not exercise transactions on a live network. Keep chai
 
 ## Live directory test
 
-The `check_directory` example exercises the deployed service via a local Unix socket. It **creates a new account with auth-any and writes two versions of its public keys** on a disposable `playtest.localhost` chain only. It uses a random account name with `requireNew`, checks the expected chain ID before each transaction, and keeps the two temporary private seeds in the process. No wallet is involved.
+The `check_directory` example exercises the deployed service via a local Unix socket. It **creates a new account with auth-any and writes two versions of its public keys** on a disposable local test chain only. Set `PSINET_HOST` to the local chain host, for example `pgstage.localhost`. It defaults to `playtest.localhost`. It uses a random account name with `requireNew`, checks the expected chain ID before each transaction, and keeps the two temporary private seeds in the process. No wallet is involved.
 
 Use the native source layout above with the matching `psibase` command, a registered Contacts HTTP server, and its deployed service schema. Set `SOCKET` to the node's Unix socket and `CHAIN_ID` to the independently verified test chain ID in hexadecimal.
 
