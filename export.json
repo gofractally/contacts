@@ -1,0 +1,9 @@
+{
+  "source": "2dade77bed2eb853f998d1762c42690f68fa84c2",
+  "packages": {
+    "libraries/contacts-client-api": "bafybeihdkh457aryppduiipunxkrifgoopck2or46oxcjgha46gpxfzozi",
+    "libraries/contacts-key-schema": "bafybeigo2se2qfs4zoaj4fdntrmc5z7ccpn4f7jcxi4eywzkpkz45sq24y",
+    "libraries/key-roots-client-api": "bafybeib5wnnzoxnovw5x3knu2amzjuhjk5hs55oo3cqh7wxnnzdz23zbg4",
+    "libraries/psibase_app_keys": "bafybeidazheyfdyqogczxwso2vmsg6q5gyzv3fbrlznjd5funjnko7ffzq"
+  }
+}
