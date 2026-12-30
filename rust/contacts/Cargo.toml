@@ -14,8 +14,10 @@ psibase = "*"
 psibase_service = "*"
 psibase_macros = "*"
 serde = "*"
-serde_json = "*"
 psibase_user_workspace_hack = "*"
 profiles-core = { path = "../profiles-core" }
 psibase_app_keys = { path = "../psibase_app_keys" }
 async_graphql = "*"
+
+[dev-dependencies]
+serde_json = "*"
