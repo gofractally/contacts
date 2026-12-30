@@ -1,6 +1,0 @@
-[package]
-name = "contacts-key-schema"
-description = "Prepared LiveQuery schema for published and changed keys in Contacts"
-version.workspace = true
-edition.workspace = true
-publish.workspace = true

@@ -1,0 +1,14 @@
+{
+  "source": "e04832c1cea17a11dd6e6096e16caed652dd0e91",
+  "packages": {
+    "deps/contacts": "bafybeihswav6kyoonqzbe2u327xdipkd3lkbsphwwtp3ic642oftf2mfme"
+  },
+  "contracts": {
+    "contacts": {
+      "origin": "https://github.com/gofractally/contacts.git",
+      "commit": "e04832c1cea17a11dd6e6096e16caed652dd0e91",
+      "tree": "f36d45a42a9e6d5f124873b0a4bf12940dc730e6",
+      "lockSha256": "16f877dcfa87c534fa90accc82ccb2f422f39d5b10843022c835cb58bdaf029b"
+    }
+  }
+}
