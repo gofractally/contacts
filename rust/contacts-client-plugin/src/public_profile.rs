@@ -2,7 +2,7 @@
 //! query service, independently of private cards or app permissions.
 use super::{announce, mine, moderation, people};
 use psibase::AccountNumber;
-use psibase_client_plugin::{self as pcp, envelope, host, Error, Remote, Result};
+use psibase_client_plugin::{self as pcp, envelope, host, method, Error, Remote, Result};
 use std::{cell::RefCell, collections::VecDeque};
 
 const MAX_PICTURE: usize = 100 * 1024;
@@ -351,7 +351,7 @@ pub async fn save(
     // row on the first photo, but never overwrite existing words.
     if change_words || (picture == 1 && !current.found) {
         transaction.add(
-            "setProfile",
+            method!("setProfile"),
             psio::to_pssz(&(display_name.clone(), bio.clone())),
         );
         current.found = true;
@@ -360,16 +360,16 @@ pub async fn save(
     }
     if picture == 1 {
         transaction.add(
-            "uploadAvatar",
+            method!("uploadAvatar"),
             psio::to_pssz(&(image, psibase::image_content_type::JPEG)),
         );
         current.picture = format!("/avatar/{}", check_owner(&user)?);
     } else if picture == 2 {
-        transaction.add("removeAvatar", psio::to_pssz(&()));
+        transaction.add(method!("removeAvatar"), psio::to_pssz(&()));
         current.picture.clear();
     }
     if change_provider {
-        transaction.add("setProvider", psio::to_pssz(&(provider.clone(),)));
+        transaction.add(method!("setProvider"), psio::to_pssz(&(provider.clone(),)));
         current.provider = provider;
     }
     STATE.with(|state| state.borrow_mut().pending = true);
@@ -384,7 +384,7 @@ pub async fn save(
         current.photo_block = 0;
     }
     confirmed(current, block);
-    Ok(applied.id)
+    Ok(applied.id.map(psio::to_hex_lower).unwrap_or_default())
 }
 
 /// 16 bytes of the host's randomness (WASI `random_get`, which every host
