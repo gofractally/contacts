@@ -1516,7 +1516,7 @@ fn suggestion(text: &str) -> (String, String, String) {
 }
 
 psibase_client_plugin::export! {
-    contract: 4,
+    contract: 6,
     interfaces: [api::api::Tag, api::events::api::Tag],
     tables: [Kept, Setting, Permission, Asked, Chosen, Suggested, private::SealedCard, blocked::BlockedAccount, photo::SealedPhoto,
              api::directory::Remembered, api::directory::RememberedApp,

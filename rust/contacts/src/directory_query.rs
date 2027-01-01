@@ -116,8 +116,8 @@ fn checked_name(name: &str) -> Answer<AccountNumber> {
         if name.starts_with('#') {
             return Err("expected a full account name".into());
         }
-        if let Some(row) = accounts::Wrapper::call().getAccount(id) {
-            if row.display_name() != name {
+        if let Some(registered) = accounts::numbered_name(id) {
+            if registered != name {
                 return Err("account name does not match the registry".into());
             }
         }
@@ -266,10 +266,7 @@ impl Directory {
             .take(MAX_OWN_KEYS)
             .map(|row| OwnKey {
                 app: if row.app.is_hashed() {
-                    accounts::Wrapper::call()
-                        .getAccount(row.app)
-                        .map(|row| row.display_name())
-                        .unwrap_or_default()
+                    accounts::numbered_name(row.app).unwrap_or_default()
                 } else {
                     row.app.to_string()
                 },
