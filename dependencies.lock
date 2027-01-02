@@ -2,7 +2,7 @@
   "format": 1,
   "interfaces": {
     "accounts": {
-      "sha256": "2bb887d5d599d54d0aa70899cdd10ed26d75372746fcf57d256edd85b337fe74",
+      "sha256": "98ea2487b10640206c2257f7f4845530b8129b4c99a1de12a53445647f98902c",
       "methods": [
         "exists",
         "getAccount"
@@ -25,10 +25,10 @@
   "packages": {
     "deps/accounts": {
       "publisher": "accounts",
-      "handle": "bafybeibpf7r24q7ylfvwonttqtt2epz4qydq3ldjrh63bectt74lomrebq",
-      "revision": "fc4362a45b636aa684bd12a02534e6c01d653c6c",
+      "handle": "bafybeiav4kbc6vuj7x6onsyf5ivhd5aq5w2ed5vuenvcdz4hqaw4yrq6x4",
+      "revision": "888d97bbbc747691f9893c791118a4e08327e4bc",
       "locations": [
-        "https://github.com/gofractally/accounts/tree/fc4362a45b636aa684bd12a02534e6c01d653c6c/deps/accounts"
+        "https://github.com/gofractally/accounts/tree/888d97bbbc747691f9893c791118a4e08327e4bc/deps/accounts"
       ]
     },
     "deps/http": {
